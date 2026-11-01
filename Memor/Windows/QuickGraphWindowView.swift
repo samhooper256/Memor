@@ -2,20 +2,21 @@
 //  QuickGraphWindowView.swift
 //  Memor
 //
-//  Study mode's "Quick Graph": a lightweight window showing just the graph
-//  panel — the connected component holding the current instance, drawn with
-//  a preset's settings or the defaults. No search box, field filter or
-//  settings; pan/zoom and ⌘I (info mode) work as on the Graph tab; Escape
-//  closes. Opened from the shown query's context menu or ⌘G.
+//  "Quick Graph" for Study mode and the Query Preview: a lightweight window
+//  showing just the graph panel — the connected component holding the current
+//  instance, drawn with a preset's settings or the defaults. No search box,
+//  field filter or settings; pan/zoom and ⌘I (info mode) work as on the Graph
+//  tab; Escape closes. Opened from the shown query's context menu or ⌘G in
+//  either host (the submenu builder both hosts share is below).
 //
 
 import AppKit
 import Combine
 import SwiftUI
 
-/// What the window should show, set by Study mode before it opens the
-/// window. A fresh value each time, so a repeat for the same instance and
-/// option reloads.
+/// What the window should show, set by Study mode or the Query Preview before
+/// it opens the window. A fresh value each time, so a repeat for the same
+/// instance and option reloads.
 struct QuickGraphRequest: Equatable {
     let id = UUID()
     let instanceID: Int64
@@ -28,6 +29,26 @@ final class QuickGraphWindowState: ObservableObject {
     func requestOpen(instanceID: Int64, selection: QuickGraphSelection) {
         request = QuickGraphRequest(instanceID: instanceID, selection: selection)
     }
+}
+
+/// The "Quick Graph" context-menu item Study mode and the Query Preview add
+/// to the shown query's menu: a submenu of the last-used option first
+/// (marked "[last used]"), then "(default)", then the presets A–Z — each
+/// option once. Build it fresh per right-click so it reflects the presets
+/// and the last-used option as they stand; `onChoose` gets the picked option.
+func makeQuickGraphMenuItem(
+    graphSettings: GraphSettingsStore,
+    onChoose: @escaping (QuickGraphSelection) -> Void
+) -> NSMenuItem {
+    let item = NSMenuItem(title: "Quick Graph", action: nil, keyEquivalent: "")
+    let submenu = NSMenu(title: "Quick Graph")
+    for entry in graphSettings.quickGraphMenuEntries() {
+        submenu.addItem(ClosureMenuItem(title: entry.title) {
+            onChoose(entry.selection)
+        })
+    }
+    item.submenu = submenu
+    return item
 }
 
 struct QuickGraphWindowView: View {

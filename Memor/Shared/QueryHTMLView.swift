@@ -464,8 +464,9 @@ struct QueryHTMLView: NSViewRepresentable {
     /// page with a SetCursor(arrow) it applies without a hit test — stomping the
     /// pointing-hand cursor the reverse map queries set on hover.
     var isObscured: Bool = false
-    /// Runs on WebKit's context menu just before it opens, to add items
-    /// (Study mode's "Quick Graph" submenu). nil leaves WebKit's menu alone.
+    /// Runs on WebKit's context menu just before it opens, to add items (the
+    /// "Quick Graph" submenu in Study mode and the Query Preview). nil leaves
+    /// WebKit's menu alone.
     var contextMenuCustomizer: ((NSMenu) -> Void)? = nil
     /// One-shot "play the FIRST <audio> on the shown page" request, nonce-style like
     /// PointMapQueryView(locatorPulseID:): each fresh UUID plays once (restarting from 0),

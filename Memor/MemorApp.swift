@@ -117,6 +117,7 @@ struct MemorApp: App {
             QueryPreviewWindowView(appDatabase: appDatabase)
                 .environmentObject(queryPreviewWindowState)
                 .environmentObject(editInstanceWindowState)
+                .environmentObject(quickGraphWindowState)
                 .environmentObject(shortcutSettings)
         }
 

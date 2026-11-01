@@ -3,7 +3,7 @@
 //  Memor
 //
 //  An NSMenuItem that runs a closure — for menus built in Swift where a
-//  selector target would be a nuisance (Study mode's Quick Graph submenu).
+//  selector target would be a nuisance (the Quick Graph submenu).
 //
 
 import AppKit

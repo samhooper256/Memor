@@ -479,7 +479,7 @@ struct StudyModeView: View {
                     // on each right-click, so it reflects the presets and the
                     // last-used option as they stand.
                     menu.addItem(.separator())
-                    menu.addItem(makeQuickGraphMenuItem())
+                    menu.addItem(makeQuickGraphMenuItem(graphSettings: graphSettings, onChoose: openQuickGraph))
                 },
                 playFirstAudioRequestID: playFirstAudioRequestID
             )
@@ -1096,23 +1096,9 @@ private struct StudyResponseButton: View {
 // MARK: - Quick Graph
 
 extension StudyModeView {
-    /// The context menu's "Quick Graph" item: a submenu of the last-used
-    /// option first (marked "[last used]"), then "(default)", then the
-    /// presets A–Z — each option once.
-    fileprivate func makeQuickGraphMenuItem() -> NSMenuItem {
-        let item = NSMenuItem(title: "Quick Graph", action: nil, keyEquivalent: "")
-        let submenu = NSMenu(title: "Quick Graph")
-        for entry in graphSettings.quickGraphMenuEntries() {
-            submenu.addItem(ClosureMenuItem(title: entry.title) {
-                openQuickGraph(entry.selection)
-            })
-        }
-        item.submenu = submenu
-        return item
-    }
-
     /// Opens the Quick Graph window on the current instance with the option,
-    /// which becomes the last-used one.
+    /// which becomes the last-used one. (The context menu's submenu is the
+    /// shared `makeQuickGraphMenuItem`, Windows/QuickGraphWindowView.swift.)
     fileprivate func openQuickGraph(_ selection: QuickGraphSelection) {
         guard let currentQuery else { return }
         graphSettings.recordQuickGraphUse(selection)

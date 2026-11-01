@@ -13,8 +13,10 @@ import UniformTypeIdentifiers
 struct QueryPreviewWindowView: View {
     @EnvironmentObject private var windowState: QueryPreviewWindowState
     @EnvironmentObject private var editInstanceWindowState: EditInstanceWindowState
+    @EnvironmentObject private var quickGraphWindowState: QuickGraphWindowState
     @EnvironmentObject private var shortcutSettings: ShortcutSettings
     @ObservedObject private var developerState = DeveloperState.shared
+    private var graphSettings: GraphSettingsStore { .shared }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
 
@@ -75,6 +77,12 @@ struct QueryPreviewWindowView: View {
                                 onQueryLinkActivated: navigateToQuery,
                                 onContentCommitted: { hasCommittedContent = !$0.isEmpty },
                                 isObscured: showsMap,
+                                contextMenuCustomizer: { menu in
+                                    // The same "Quick Graph" submenu as Study mode's,
+                                    // built fresh on each right-click.
+                                    menu.addItem(.separator())
+                                    menu.addItem(makeQuickGraphMenuItem(graphSettings: graphSettings, onChoose: openQuickGraph))
+                                },
                                 playFirstAudioRequestID: playFirstAudioRequestID
                             )
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -126,6 +134,7 @@ struct QueryPreviewWindowView: View {
                 onBack: goBack,
                 onEdit: handleEdit,
                 onPlayAudio: handlePlayAudio,
+                onQuickGraph: handleQuickGraph,
                 onArrowLinkShortcut: handleArrowLinkShortcut
             )
         }
@@ -289,6 +298,22 @@ struct QueryPreviewWindowView: View {
         playFirstAudioRequestID = UUID()
     }
 
+    /// Quick Graph key (⌘G): the Quick Graph window on the previewed instance with the
+    /// last-used option, or the defaults — as in Study mode.
+    private func handleQuickGraph() {
+        openQuickGraph(graphSettings.effectiveQuickGraphSelection)
+    }
+
+    /// Opens the Quick Graph window on the previewed instance with the option, which
+    /// becomes the last-used one. No kind gate, like Study's (a map instance has no node;
+    /// the window says so). An Add-mode draft preview has no persisted instance to graph.
+    private func openQuickGraph(_ selection: QuickGraphSelection) {
+        guard let query, let instanceID = query.persistedInstanceID else { return }
+        graphSettings.recordQuickGraphUse(selection)
+        quickGraphWindowState.requestOpen(instanceID: instanceID, selection: selection)
+        openWindow(id: "quick-graph")
+    }
+
     private func isEditInstanceWindowOpen() -> Bool {
         NSApp.windows.contains { window in
             // A minimized window still holds the editor's (possibly unsaved)
@@ -335,6 +360,7 @@ private struct QueryPreviewKeyHandler: NSViewRepresentable {
     let onBack: () -> Void
     let onEdit: () -> Void
     let onPlayAudio: () -> Void
+    let onQuickGraph: () -> Void
     let onArrowLinkShortcut: (LinkShortcutKey) -> Bool
 
     func makeNSView(context: Context) -> KeyView {
@@ -343,6 +369,7 @@ private struct QueryPreviewKeyHandler: NSViewRepresentable {
         view.onBack = onBack
         view.onEdit = onEdit
         view.onPlayAudio = onPlayAudio
+        view.onQuickGraph = onQuickGraph
         view.onArrowLinkShortcut = onArrowLinkShortcut
         return view
     }
@@ -352,6 +379,7 @@ private struct QueryPreviewKeyHandler: NSViewRepresentable {
         nsView.onBack = onBack
         nsView.onEdit = onEdit
         nsView.onPlayAudio = onPlayAudio
+        nsView.onQuickGraph = onQuickGraph
         nsView.onArrowLinkShortcut = onArrowLinkShortcut
     }
 
@@ -360,6 +388,7 @@ private struct QueryPreviewKeyHandler: NSViewRepresentable {
         var onBack: (() -> Void)?
         var onEdit: (() -> Void)?
         var onPlayAudio: (() -> Void)?
+        var onQuickGraph: (() -> Void)?
         var onArrowLinkShortcut: ((LinkShortcutKey) -> Bool)?
 
         private var monitor: Any?
@@ -399,6 +428,15 @@ private struct QueryPreviewKeyHandler: NSViewRepresentable {
                 if self.shortcutSettings?.binding(for: .studyPlayAudio).matches(event) == true {
                     if !event.isARepeat {
                         self.onPlayAudio?()
+                    }
+                    return nil
+                }
+                // Quick Graph key (⌘G) -> the Quick Graph window on the previewed instance.
+                // Auto-repeats swallowed inline like Play Audio's: every request is a fresh
+                // id, so a held key would reload the graph many times a second.
+                if self.shortcutSettings?.binding(for: .studyQuickGraph).matches(event) == true {
+                    if !event.isARepeat {
+                        self.onQuickGraph?()
                     }
                     return nil
                 }
