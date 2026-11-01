@@ -279,7 +279,10 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
         return token
     }
 
-    func performSearch() {
+    /// `resetHighlight` (a typed change to the search text) highlights the
+    /// first new result; otherwise the current highlight is kept while it
+    /// survives the new results.
+    func performSearch(resetHighlight: Bool = false) {
         let query = effectiveQuery()
         let activeMode = mode
         searchTask?.cancel()
@@ -312,7 +315,7 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
                     queryResults = []
                 }
                 let ids = currentResultIDs
-                if let highlightedID, ids.contains(highlightedID) {
+                if !resetHighlight, let highlightedID, ids.contains(highlightedID) {
                     self.highlightedID = highlightedID
                 } else {
                     highlightedID = ids.first
@@ -578,7 +581,7 @@ struct HyperlinkSearchPopupView: View {
             state.focusSearchField(clearHighlight: false)
         }
         .onChange(of: state.searchQuery) { _, _ in
-            state.performSearch()
+            state.performSearch(resetHighlight: true)
         }
     }
 
