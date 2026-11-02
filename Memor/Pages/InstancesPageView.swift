@@ -708,12 +708,14 @@ private struct InstancesSidebarRowView: View {
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
+            // Both hover buttons take the pin button's 20pt frame (not padding
+            // around the glyph) so the row stays the same height hovered or not.
             if isHovered {
                 Button(action: onEditType) {
                     Image(systemName: "pencil")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(isSelected ? Color.white : Color.primary)
-                        .padding(5)
+                        .frame(width: 20, height: 20)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
                                 .fill(isEditButtonHovered ? Color.accentColor.opacity(0.14) : Color.clear)
@@ -729,7 +731,7 @@ private struct InstancesSidebarRowView: View {
                     Image(systemName: "plus")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(isSelected ? Color.white : Color.accentColor)
-                        .padding(5)
+                        .frame(width: 20, height: 20)
                         .background(
                             RoundedRectangle(cornerRadius: 6)
                                 .fill(isAddButtonHovered ? Color.accentColor.opacity(0.14) : Color.clear)
