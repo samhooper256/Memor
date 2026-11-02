@@ -154,6 +154,17 @@ struct InstancesPageView: View {
                 handlers: [
                     (.instancesSelectNextType, { moveTypeSelection(by: 1) }),
                     (.instancesSelectPreviousType, { moveTypeSelection(by: -1) }),
+                    // ⌘N from this tab pre-selects the selected type, where the
+                    // menu command behind the same key does a plain open. The
+                    // monitor only matches keys in this page's own window while
+                    // the page is mounted — the main window is key and showing
+                    // the Instances tab, not Study — and consumes the event, so
+                    // the menu command never also runs. A nil selection (no
+                    // types) falls back to the plain open.
+                    (.openAddInstance, {
+                        addInstanceWindowState.requestOpen(preselectedTypeID: selectedTypeID)
+                        openWindow(id: "add-instance")
+                    }),
                 ]
             )
         }
