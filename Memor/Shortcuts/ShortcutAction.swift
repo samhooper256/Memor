@@ -86,6 +86,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     case typesSaveCurrent
 
     // Search windows
+    case searchRefresh
     case searchResetDueDates
 
     var id: String { rawValue }
@@ -135,6 +136,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .editorHighlightQueryTypes: return "Highlight Query Types"
         case .editorOpenPriorityMenu: return "Open Priority Menu"
         case .typesSaveCurrent: return "Save Current Editor"
+        case .searchRefresh: return "Refresh Search"
         case .searchResetDueDates: return "Reset Due Dates"
         }
     }
@@ -160,7 +162,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
             return .editor
         case .typesSaveCurrent:
             return .types
-        case .searchResetDueDates:
+        case .searchRefresh, .searchResetDueDates:
             return .search
         }
     }
@@ -220,7 +222,9 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         // keyboard alone (↑/↓, then Return).
         case .editorOpenPriorityMenu: return KeyBinding(key: "Slash", modifiers: .command)
         case .typesSaveCurrent: return KeyBinding(key: "S", modifiers: .command)
-        case .searchResetDueDates: return KeyBinding(key: "R", modifiers: .command)
+        // Refresh took ⌘R (Nov 2026); Reset Due Dates moved to ⌘⇧R.
+        case .searchRefresh: return KeyBinding(key: "R", modifiers: .command)
+        case .searchResetDueDates: return KeyBinding(key: "R", modifiers: [.command, .shift])
         }
     }
 }

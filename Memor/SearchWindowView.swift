@@ -503,8 +503,13 @@ struct SearchWindowView: View {
                 Button {
                     rerunCurrentSearch()
                 } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
+                    Label {
+                        ShortcutLabel(title: "Refresh", action: .searchRefresh)
+                    } icon: {
+                        Image(systemName: "arrow.clockwise")
+                    }
                 }
+                .shortcut(.searchRefresh, settings: shortcutSettings)
                 .help("Run the search again")
             }
 
