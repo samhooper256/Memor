@@ -78,6 +78,7 @@ struct AppDatabase {
     private struct CollectionInstanceTypeInfo: FetchableRecord, Decodable {
         let typeID: Int64
         let fieldIndex: Int
+        let isPerson: Bool
     }
 
     private struct CollectionInstanceValueRow: FetchableRecord, Decodable {
@@ -1057,10 +1058,13 @@ struct AppDatabase {
                 sql: """
                     SELECT DISTINCT
                         instance_id_type_id.type_id AS typeID,
-                        field.field_index AS fieldIndex
+                        field.field_index AS fieldIndex,
+                        ("type".is_builtin = 1 AND "type".name = ?) AS isPerson
                     FROM instance_id_collection_id
                     JOIN instance_id_type_id
                         ON instance_id_type_id.instance_id = instance_id_collection_id.instance_id
+                    JOIN "type"
+                        ON "type".id = instance_id_type_id.type_id
                     JOIN field
                         ON field.type_id = instance_id_type_id.type_id
                         AND field.id = (
@@ -1072,7 +1076,7 @@ struct AppDatabase {
                     WHERE instance_id_collection_id.collection_id = ?
                     ORDER BY instance_id_type_id.type_id
                     """,
-                arguments: [collectionID]
+                arguments: [PERSON_TYPE_NAME, collectionID]
             )
 
             var instances: [CollectionInstanceSummary] = []
@@ -1095,7 +1099,7 @@ struct AppDatabase {
                 )
 
                 instances.append(contentsOf: rows.map { row in
-                    CollectionInstanceSummary(id: row.id, displayValue: row.displayValue)
+                    CollectionInstanceSummary(id: row.id, displayValue: row.displayValue, isPerson: typeInfo.isPerson)
                 })
             }
 

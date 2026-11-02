@@ -2557,6 +2557,13 @@ struct InstanceEditorWindowView: View {
             // them (the SRS state above starts fresh).
             draft.queryPrioritiesByQueryTypeID = try appDatabase.fetchQueryPriorities(forInstanceID: sourceInstanceID)
             draft.instancePriority = try appDatabase.fetchInstancePriority(instanceID: sourceInstanceID)
+            // A duplicate never inherits the tab's Person state (loadFields
+            // below sees the type as already loaded, so it won't reset it);
+            // a Person source then gets the parts of its own that copy.
+            draft.resetPersonState()
+            if types.first(where: { $0.id == editorData.typeID })?.isPerson == true {
+                applyPersonDuplicationData(try appDatabase.fetchPersonEditorData(instanceID: sourceInstanceID))
+            }
             collectionSearchQuery = ""
             draft.maxIntervalText = ""
             draft.loadedTypeID = editorData.typeID
@@ -3538,6 +3545,43 @@ struct InstanceEditorWindowView: View {
         draft.personSexesByID = data.sexesByInstanceID
         draft.personTimePeriodsByID = data.timePeriodsByInstanceID
         draft.personStintLabelsByHoldingID = data.officeStintLabelsByHoldingID
+    }
+
+    /// The Person half of a duplicate ("Duplicate without relationship
+    /// links"). Relationships never copy — no parents, partners, children or
+    /// predecessor/successor links — but the office stints do, as NEW stints
+    /// (office, dates, note) with their per-office query enablement and
+    /// priority, as do the standalone built-in kinds' enablement and
+    /// priorities (never children_with: there are no partners). SRS starts
+    /// fresh, so no intervals; the referenced-people maps stay empty.
+    private func applyPersonDuplicationData(_ data: PersonEditorData) {
+        draft.personOffices = data.relations.offices.map { office in
+            var entry = PersonOfficeDraftEntry(
+                holdingID: nil,
+                officeID: office.officeID,
+                officeName: data.officeNamesByID[office.officeID] ?? "#\(office.officeID)",
+                whenBeganText: office.whenBegan,
+                whenEndedText: office.whenEnded,
+                noteText: office.note,
+                isOfficeQueryEnabled: office.isQueryEnabled
+            )
+            if office.isQueryEnabled,
+               let info = data.builtinQueries.first(where: { $0.kind == .office && $0.officeID == office.officeID }) {
+                entry.officeQueryPriority = info.priority ?? QUERY_PRIORITY_DEFAULT
+            }
+            return entry
+        }
+        draft.personEnabledQueryKinds = Set(
+            data.builtinQueries
+                .filter { $0.enabled && $0.kind != .office && $0.kind != .childrenWith }
+                .map(\.kind)
+        )
+        draft.personQueryPrioritiesByKind = Dictionary(
+            uniqueKeysWithValues: data.builtinQueries.compactMap { info in
+                guard info.enabled, info.partnershipID == nil, info.kind != .office else { return nil }
+                return (info.kind, info.priority ?? QUERY_PRIORITY_DEFAULT)
+            }
+        )
     }
 
     @MainActor

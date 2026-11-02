@@ -238,6 +238,9 @@ struct Stack: Identifiable, FetchableRecord, Decodable, Hashable {
 struct CollectionInstanceSummary: Identifiable, Hashable {
     let id: Int64
     let displayValue: String
+    /// The Collection detail page's duplicate item says "without relationship
+    /// links" for a Person.
+    let isPerson: Bool
 }
 
 struct CollectionInstanceMembershipChange: Hashable {

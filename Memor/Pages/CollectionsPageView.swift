@@ -581,7 +581,12 @@ private struct CollectionDetailPageView: View {
                 }
                 .contextMenu(forSelectionType: Int64.self) { items in
                     if items.count == 1, let instanceID = items.first {
-                        Button("Duplicate") {
+                        // A Person is duplicated WITHOUT its relationships, and the
+                        // item says so (see InstanceEditorWindowView.applyPersonDuplicationData).
+                        // Map instances never list here: the page walks the field/type{N}
+                        // tables, and theirs are bespoke.
+                        let isPerson = instances.first(where: { $0.id == instanceID })?.isPerson ?? false
+                        Button(isPerson ? "Duplicate without relationship links" : "Duplicate") {
                             addInstanceWindowState.requestOpenForDuplication(sourceInstanceID: instanceID)
                             openWindow(id: "add-instance")
                         }

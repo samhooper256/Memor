@@ -88,7 +88,9 @@ struct InstancesPageView: View {
 
                             TypeInstancesTableView(
                                 pageData: pageData,
-                                canDuplicate: !(selectedType?.isBuiltin ?? true),
+                                // Object types and Person (a Person copy carries no
+                                // relationship links); not the maps.
+                                canDuplicate: selectedType.map { !$0.isBuiltin || $0.isPerson } ?? false,
                                 isPersonType: selectedType?.isPerson ?? false,
                                 selectedInstanceIDs: $selectedInstanceIDs,
                                 onToggleQuery: { instanceID, queryTypeID, isEnabled in
@@ -821,7 +823,9 @@ private struct TypeInstancesTableView: View {
         }
         .contextMenu(forSelectionType: Int64.self) { items in
             if canDuplicate, items.count == 1, let instanceID = items.first {
-                Button("Duplicate Instance") {
+                // A Person is duplicated WITHOUT its relationships (see
+                // InstanceEditorWindowView.applyPersonDuplicationData).
+                Button(isPersonType ? "Duplicate Instance without relationship links" : "Duplicate Instance") {
                     onDuplicateInstance(instanceID)
                 }
             }

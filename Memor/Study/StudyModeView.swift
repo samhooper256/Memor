@@ -270,12 +270,14 @@ struct StudyModeView: View {
                     onEditType: performEditType,
                     onDuplicateInstance: {
                         // Same reveal gate as Edit Current Instance (the filled-in Add
-                        // window would give away the answer). Built-ins are excluded
-                        // like the Search window's Duplicate: the Add editor doesn't
-                        // support duplicating Person or map instances.
+                        // window would give away the answer). Maps are excluded like
+                        // the Search window's Duplicate: the Add editor doesn't support
+                        // duplicating them. A Person (any of its queries) is duplicated
+                        // WITHOUT its relationships, like the windows' "Duplicate without
+                        // relationship links" (see
+                        // InstanceEditorWindowView.applyPersonDuplicationData).
                         guard let currentQuery, isAnswerRevealed else { return }
-                        guard currentQuery.kind == .standard,
-                              currentQuery.typeName != PERSON_TYPE_NAME else { return }
+                        guard currentQuery.kind == .standard else { return }
                         addInstanceWindowState.requestOpenForDuplication(sourceInstanceID: currentQuery.instanceID)
                         openWindow(id: "add-instance")
                     },
