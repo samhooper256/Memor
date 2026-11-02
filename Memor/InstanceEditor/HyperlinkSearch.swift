@@ -161,6 +161,15 @@ final class HyperlinkSearchController: ObservableObject {
     }
 }
 
+/// An Instances-mode row: the search result plus its type's name, which
+/// flattening the sections would otherwise lose. Shown in blue after the
+/// primary field, as Queries-mode rows show the query type in magenta.
+struct HyperlinkInstanceRow: Identifiable, Hashable {
+    let result: InstanceSearchResult
+    let typeName: String
+    var id: Int64 { result.id }
+}
+
 @MainActor
 final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDelegate {
     static var lastUsedMode: HyperlinkSearchMode = .instances
@@ -170,7 +179,7 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
 
     @Published var searchQuery: String
     @Published var mode: HyperlinkSearchMode = HyperlinkSearchPopupState.lastUsedMode
-    @Published private(set) var instanceResults: [InstanceSearchResult] = []
+    @Published private(set) var instanceResults: [HyperlinkInstanceRow] = []
     @Published private(set) var queryResults: [QuerySearchResult] = []
     @Published private(set) var mapElementResults: [MapElementSearchResult] = []
     @Published private(set) var totalResultCount = 0
@@ -245,21 +254,21 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
     /// alphabetical order; the rest keep their order. The pre-filter plays
     /// no part. Compared on the partially rendered text (tags dropped), so
     /// an italic term still counts.
-    private func hoistingPrefixMatches(_ results: [InstanceSearchResult]) -> [InstanceSearchResult] {
-        guard let literal = simpleLiteral(in: searchQuery) else { return results }
-        var prefixed: [(result: InstanceSearchResult, text: String)] = []
-        var others: [InstanceSearchResult] = []
-        for result in results {
-            let text = fieldDisplayPlainText(result.displayValue)
+    private func hoistingPrefixMatches(_ rows: [HyperlinkInstanceRow]) -> [HyperlinkInstanceRow] {
+        guard let literal = simpleLiteral(in: searchQuery) else { return rows }
+        var prefixed: [(row: HyperlinkInstanceRow, text: String)] = []
+        var others: [HyperlinkInstanceRow] = []
+        for row in rows {
+            let text = fieldDisplayPlainText(row.result.displayValue)
             if text.range(of: literal, options: [.caseInsensitive, .anchored]) != nil {
-                prefixed.append((result, text))
+                prefixed.append((row, text))
             } else {
-                others.append(result)
+                others.append(row)
             }
         }
-        guard !prefixed.isEmpty else { return results }
+        guard !prefixed.isEmpty else { return rows }
         prefixed.sort { $0.text.localizedCaseInsensitiveCompare($1.text) == .orderedAscending }
-        return prefixed.map(\.result) + others
+        return prefixed.map(\.row) + others
     }
 
     /// The literal when `query` is exactly one plain-string component — no
@@ -294,7 +303,9 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
                     let sections = try appDatabase.searchInstances(query: query)
                     // Reordered before the 100-row cut, so a prefix match
                     // far down the list still surfaces.
-                    let all = hoistingPrefixMatches(sections.flatMap(\.instances))
+                    let all = hoistingPrefixMatches(sections.flatMap { section in
+                        section.instances.map { HyperlinkInstanceRow(result: $0, typeName: section.typeName) }
+                    })
                     totalResultCount = all.count
                     instanceResults = Array(all.prefix(100))
                     queryResults = []
@@ -658,20 +669,26 @@ struct HyperlinkSearchPopupView: View {
                     } else {
                         switch state.mode {
                         case .instances:
-                            ForEach(state.instanceResults) { result in
-                                let isHighlighted = state.highlightedID == String(result.id)
+                            ForEach(state.instanceResults) { row in
+                                let isHighlighted = state.highlightedID == String(row.id)
                                 Button {
-                                    state.select(instanceID: result.id)
+                                    state.select(instanceID: row.id)
                                 } label: {
-                                    Text(formatFieldDisplayValue(result.displayValue))
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 1)
-                                        .background(isHighlighted ? Color.accentColor.opacity(0.75) : Color.clear)
-                                        .foregroundStyle(isHighlighted ? Color.white : Color.primary)
+                                    HStack(spacing: 8) {
+                                        Text(formatFieldDisplayValue(row.result.displayValue))
+                                            .foregroundStyle(isHighlighted ? Color.white : Color.primary)
+                                        // The type, like Queries mode's query type in magenta.
+                                        Text(row.typeName)
+                                            .foregroundStyle(isHighlighted ? Color.white : Color.blue)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 1)
+                                    .background(isHighlighted ? Color.accentColor.opacity(0.75) : Color.clear)
                                 }
                                 .buttonStyle(.plain)
-                                .id(String(result.id))
+                                .id(String(row.id))
                             }
                         case .queries:
                             ForEach(state.queryResults, id: \.id) { result in
