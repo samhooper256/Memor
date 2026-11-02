@@ -6,11 +6,12 @@
 //  click-to-edit priority menu used by the instance editor, and the
 //  "Set Priority" submenu used by context menus.
 //
-//  The editor control pops an NSMenu under a hosted SwiftUI badge (SwiftUI's
-//  Menu can't be opened programmatically, and the instance editor's Open
-//  Priority Menu shortcut needs to): a menu tracks without taking key status,
-//  so the control also works inside the borderless Add/Edit Point panel,
-//  which closes when it resigns key.
+//  The editor control drops PriorityPopupController's list (PriorityPopup.swift)
+//  down under a hosted SwiftUI badge (SwiftUI's Menu can't be opened
+//  programmatically, and the instance editor's Open Priority Menu shortcut
+//  needs to). The popup never takes key status, so the control also works
+//  inside the borderless Add/Edit Point panel, which closes when it resigns
+//  key; it replaced an NSMenu, whose ↑/↓ stop at the ends.
 //
 
 import AppKit
@@ -85,11 +86,12 @@ struct PriorityBadge: View {
     }
 }
 
-/// A PriorityBadge that opens a 1–10 menu when clicked — or when `openRequest`
-/// changes to a fresh value (the instance editor's Open Priority Menu
-/// shortcut, ⌘/ by default), so a priority can be set by keyboard alone: with
-/// the menu up, ↑/↓ move and Return picks. The menu is an NSMenu popped under
-/// the badge; SwiftUI's Menu can't be opened programmatically.
+/// A PriorityBadge that drops a 1–10 list down when clicked — or when
+/// `openRequest` changes to a fresh value (the instance editor's Open Priority
+/// Menu shortcut, ⌘/ by default), so a priority can be set by keyboard alone:
+/// the list opens on the current value, ↑/↓ move with wraparound and Return
+/// picks. The list is PriorityPopupController's never-key panel (Shared/
+/// PriorityPopup.swift); SwiftUI's Menu can't be opened programmatically.
 struct PriorityMenu: View {
     @Binding var priority: Int
     var effectivePriority: Int? = nil
@@ -137,8 +139,8 @@ private struct PriorityMenuControl: NSViewRepresentable {
         view.onSelect = { [binding = $priority] in binding.wrappedValue = $0 }
         if let openRequest, context.coordinator.lastOpenRequest != openRequest {
             context.coordinator.lastOpenRequest = openRequest
-            // After this update pass — the menu tracks synchronously.
-            DispatchQueue.main.async { view.popUpMenu() }
+            // After this update pass, not inside it.
+            DispatchQueue.main.async { view.presentPopup() }
         }
     }
 
@@ -147,7 +149,7 @@ private struct PriorityMenuControl: NSViewRepresentable {
     }
 }
 
-/// The hosted badge that pops the priority NSMenu on click or on request.
+/// The hosted badge that drops the priority popup down on click or on request.
 final class PriorityMenuNSView: NSView {
     private let hostingView: NSHostingView<PriorityBadge>
     var currentPriority = QUERY_PRIORITY_DEFAULT
@@ -188,29 +190,19 @@ final class PriorityMenuNSView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        popUpMenu()
+        // The popup's mouse monitor saw this click first and closed it: a
+        // click on the badge toggles, it doesn't reopen.
+        if PriorityPopupController.shared.didJustDismiss(from: self) { return }
+        presentPopup()
     }
 
-    func popUpMenu() {
+    /// Drops the 1–10 list down from the badge's bottom-left corner, like a
+    /// menu button; a repeat request while it shows (⌘/ again) closes it.
+    func presentPopup() {
         guard window != nil else { return }
-        let menu = NSMenu()
-        for value in (QUERY_PRIORITY_MIN...QUERY_PRIORITY_MAX).reversed() {
-            let item = NSMenuItem(
-                title: PriorityMenuItems.title(for: value),
-                action: #selector(selectPriority(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.tag = value
-            item.state = value == currentPriority ? .on : .off
-            menu.addItem(item)
+        PriorityPopupController.shared.present(from: self, currentPriority: currentPriority) { [weak self] value in
+            self?.onSelect?(value)
         }
-        // Drop down from the badge's bottom-left corner, like a menu button.
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: 0), in: self)
-    }
-
-    @objc private func selectPriority(_ sender: NSMenuItem) {
-        onSelect?(sender.tag)
     }
 }
 

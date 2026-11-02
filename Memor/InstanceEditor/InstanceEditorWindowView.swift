@@ -154,6 +154,11 @@ struct InstanceEditorWindowView: View {
     /// Escape closes a showing map add-popup (boundaries picker or Add Point panel)
     /// in preference to the whole window; only a bare Escape dismisses the editor.
     private func handleEscape() {
+        // A priority badge's popup is a never-key panel, so this window's
+        // Escape monitor sees the key first: close the popup, not the window.
+        if PriorityPopupController.shared.dismissIfPresented() {
+            return
+        }
         // A person/office picker popover is open (relationship slots,
         // predecessors/successors, Add Office): close it, not the window.
         if PickerPopoverEscapeRegistry.shared.closeTopmost() {
@@ -3859,6 +3864,9 @@ private struct QueryTypeHighlightKeyHandler: NSViewRepresentable {
                     }
                     return event
                 }
+
+                // A priority badge's popup owns ↑/↓/Return/Escape while it shows.
+                if PriorityPopupController.shared.isPresented { return event }
 
                 guard let settings = self.shortcutSettings else { return event }
 

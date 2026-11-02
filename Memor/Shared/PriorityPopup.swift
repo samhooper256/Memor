@@ -1,0 +1,308 @@
+//
+//  PriorityPopup.swift
+//  Memor
+//
+//  The 1–10 list every PriorityMenu badge drops down. It replaced an NSMenu,
+//  whose ↑/↓ stop at the ends: a never-key child panel (the badge's window
+//  keeps key status — the borderless Add/Edit Point panel closes itself when
+//  it loses it, which is what the NSMenu had been chosen for) driven by a
+//  local key monitor while it shows. It opens with the current value
+//  highlighted; ↑/↓ move with wraparound (highest first, so ↑ raises), Return
+//  picks, Escape closes, hovering highlights, a click picks, and any click
+//  elsewhere, the host window resigning key / resizing / closing, or the app
+//  deactivating closes it. A window's own Escape monitor sees the key before
+//  this controller's does, so such monitors call `dismissIfPresented()` first
+//  (the editor's handleEscape, the Add/Edit Point panel's onEscape) — as with
+//  SearchAutocompleteController.dismissActivePopup().
+//
+
+import AppKit
+import Combine
+import SwiftUI
+
+final class PriorityPopupController: NSObject {
+    static let shared = PriorityPopupController()
+
+    private var panel: PriorityPopupPanel?
+    private var state: PriorityPopupState?
+    private weak var anchorView: NSView?
+    private var keyMonitor: Any?
+    private var mouseMonitor: Any?
+    private weak var observedWindow: NSWindow?
+    /// A click on the badge reaches the mouse monitor first, which closes the
+    /// popup; the badge's mouseDown then asks `didJustDismiss(from:)` so the
+    /// click toggles instead of reopening.
+    private weak var lastDismissedAnchor: NSView?
+    private var lastDismissedAt = Date.distantPast
+
+    private static let observedWindowNotifications: [Notification.Name] = [
+        NSWindow.didResignKeyNotification,
+        NSWindow.willCloseNotification,
+        NSWindow.didResizeNotification,
+    ]
+
+    var isPresented: Bool { panel?.isVisible == true }
+
+    /// Closes a showing popup. True when there was one.
+    @discardableResult
+    func dismissIfPresented() -> Bool {
+        guard isPresented else { return false }
+        dismiss()
+        return true
+    }
+
+    func didJustDismiss(from anchor: NSView) -> Bool {
+        lastDismissedAnchor === anchor && Date().timeIntervalSince(lastDismissedAt) < 0.3
+    }
+
+    /// Drops the list down from `anchor` (a badge). Asked again while showing
+    /// for the same badge — ⌘/ a second time — it closes instead.
+    func present(from anchor: NSView, currentPriority: Int, onSelect: @escaping (Int) -> Void) {
+        guard let window = anchor.window else { return }
+        if isPresented, anchorView === anchor {
+            dismiss()
+            return
+        }
+        dismiss()
+
+        let state = PriorityPopupState(currentPriority: currentPriority)
+        state.onChoose = { [weak self] value in
+            onSelect(value)
+            self?.dismiss()
+        }
+        self.state = state
+        anchorView = anchor
+
+        let panel = self.panel ?? makePanel()
+        self.panel = panel
+        let hostingView = FirstMouseHostingView(rootView: PriorityPopupView(state: state))
+        panel.contentView = hostingView
+        let size = hostingView.fittingSize
+        panel.setContentSize(size)
+
+        // Below the badge's bottom-left corner, like a menu button; above the
+        // badge when that would leave the screen.
+        let anchorRect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+        var frame = NSRect(x: anchorRect.minX, y: anchorRect.minY - size.height, width: size.width, height: size.height)
+        if let screen = window.screen ?? NSScreen.main {
+            if frame.minY < screen.visibleFrame.minY {
+                frame.origin.y = anchorRect.maxY
+            }
+            if frame.maxX > screen.visibleFrame.maxX {
+                frame.origin.x = max(screen.visibleFrame.minX, screen.visibleFrame.maxX - frame.width)
+            }
+        }
+        panel.setFrame(frame, display: true)
+        if panel.parent !== window {
+            panel.parent?.removeChildWindow(panel)
+            window.addChildWindow(panel, ordered: .above)
+        }
+        panel.orderFront(nil)
+        installMonitors(for: window)
+    }
+
+    func dismiss() {
+        guard state != nil || isPresented else { return }
+        if let anchorView {
+            lastDismissedAnchor = anchorView
+            lastDismissedAt = Date()
+        }
+        state = nil
+        anchorView = nil
+        if let panel {
+            panel.parent?.removeChildWindow(panel)
+            panel.orderOut(nil)
+        }
+        removeMonitors()
+    }
+
+    private func makePanel() -> PriorityPopupPanel {
+        let panel = PriorityPopupPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 160, height: 240),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isReleasedWhenClosed = false
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none
+        return panel
+    }
+
+    // MARK: - Keys and dismissal triggers
+
+    private func installMonitors(for window: NSWindow) {
+        if keyMonitor == nil {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self, let state = self.state, event.window === self.observedWindow else { return event }
+                // Plain keys only — a ⌘/⌃/⌥ chord is someone else's shortcut
+                // (⌘/ itself comes back through the badge's openRequest and
+                // toggles the popup closed).
+                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                    .subtracting([.numericPad, .function])
+                guard flags.isEmpty else { return event }
+                switch event.keyCode {
+                case 126: // ↑: toward the top of the list, a higher priority
+                    state.moveHighlight(by: -1)
+                    return nil
+                case 125: // ↓
+                    state.moveHighlight(by: 1)
+                    return nil
+                case 36, 76: // Return, keypad Enter
+                    state.chooseHighlighted()
+                    return nil
+                case 53: // Escape
+                    self.dismiss()
+                    return nil
+                default:
+                    return event
+                }
+            }
+        }
+        if mouseMonitor == nil {
+            // Any click outside the popup — the badge included — closes it.
+            mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
+                guard let self else { return event }
+                if event.window !== self.panel {
+                    self.dismiss()
+                }
+                return event
+            }
+        }
+        if observedWindow !== window {
+            if let observedWindow {
+                for name in Self.observedWindowNotifications {
+                    NotificationCenter.default.removeObserver(self, name: name, object: observedWindow)
+                }
+            }
+            observedWindow = window
+            for name in Self.observedWindowNotifications {
+                NotificationCenter.default.addObserver(self, selector: #selector(hostChanged(_:)), name: name, object: window)
+            }
+        }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(hostChanged(_:)), name: NSApplication.didResignActiveNotification, object: nil
+        )
+    }
+
+    private func removeMonitors() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        }
+        if let observedWindow {
+            for name in Self.observedWindowNotifications {
+                NotificationCenter.default.removeObserver(self, name: name, object: observedWindow)
+            }
+            self.observedWindow = nil
+        }
+        NotificationCenter.default.removeObserver(self, name: NSApplication.didResignActiveNotification, object: nil)
+    }
+
+    @objc private func hostChanged(_ notification: Notification) {
+        dismiss()
+    }
+}
+
+/// The popup's rows and highlight; the view observes it, the key monitor
+/// drives it.
+final class PriorityPopupState: ObservableObject {
+    /// Highest first, so ↑ (toward the top) raises the priority.
+    let values = Array((QUERY_PRIORITY_MIN...QUERY_PRIORITY_MAX).reversed())
+    let currentPriority: Int
+    @Published var highlightedValue: Int
+    var onChoose: ((Int) -> Void)?
+
+    init(currentPriority: Int) {
+        self.currentPriority = currentPriority
+        highlightedValue = currentPriority
+    }
+
+    /// Moves the highlight `delta` rows, wrapping at both ends.
+    func moveHighlight(by delta: Int) {
+        guard let index = values.firstIndex(of: highlightedValue) else {
+            highlightedValue = values[0]
+            return
+        }
+        highlightedValue = values[(index + delta + values.count) % values.count]
+    }
+
+    func chooseHighlighted() {
+        onChoose?(highlightedValue)
+    }
+
+    func choose(_ value: Int) {
+        onChoose?(value)
+    }
+}
+
+private struct PriorityPopupView: View {
+    @ObservedObject var state: PriorityPopupState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(state.values, id: \.self) { value in
+                row(value)
+            }
+        }
+        .padding(4)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+        }
+    }
+
+    private func row(_ value: Int) -> some View {
+        let isHighlighted = value == state.highlightedValue
+        return HStack(spacing: 8) {
+            // The checkmark marks the current value, like the old menu's.
+            Image(systemName: "checkmark")
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 12)
+                .opacity(value == state.currentPriority ? 1 : 0)
+            PriorityBadge(priority: value)
+            Text(PriorityMenuItems.title(for: value))
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .frame(minWidth: 150, alignment: .leading)
+        .background(isHighlighted ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+        .foregroundStyle(isHighlighted ? Color.white : Color.primary)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            if hovering { state.highlightedValue = value }
+        }
+        .onTapGesture { state.choose(value) }
+    }
+}
+
+/// Never key, never main: the badge's window keeps key status.
+final class PriorityPopupPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// A click in a window that isn't key normally only brings it forward; this
+/// panel never becomes key, so its rows take the first click as a click.
+private final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}

@@ -682,7 +682,12 @@ private struct AddPointPopupView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .background {
             WindowKeyCommandHandler(
-                onEscape: state.close,
+                onEscape: {
+                    // A direction's priority popup is open: close it, keep the panel.
+                    if !PriorityPopupController.shared.dismissIfPresented() {
+                        state.close()
+                    }
+                },
                 onCommandReturn: state.submit,
                 onCommandS: nil,
                 onCommandB: { state.wrapNameSelection(openTag: "<b>", closeTag: "</b>") },
