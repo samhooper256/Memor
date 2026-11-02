@@ -17,6 +17,9 @@ import SwiftUI
 struct PersonQueryChecklist: View {
     @ObservedObject var draft: InstanceEditorDraft
     let mode: InstanceEditorMode
+    /// The row the editor's keyboard highlight (⌘E, then ↑/↓) is on — drawn
+    /// with the same blue frame as a highlighted user query type row.
+    var highlightedRowID: String? = nil
     let onPreview: (PersonQueryKind, _ partnerEntryID: UUID?, _ officeEntryID: UUID?) -> Void
     let onResetDueDate: (PersonQueryKind, _ partnerEntryID: UUID?, _ officeEntryID: UUID?) -> Void
 
@@ -58,7 +61,25 @@ struct PersonQueryChecklist: View {
         let priority: Int
     }
 
-    private var relationshipRows: [ChecklistRow] {
+    // MARK: Keyboard highlight (the editor's ⌘E / ↑ / ↓ / Return)
+
+    /// Every row's id in display order — the editor appends these to its user
+    /// query type keys so ↑/↓ run through the built-ins too.
+    static func rowIDs(draft: InstanceEditorDraft) -> [String] {
+        (relationshipRows(draft: draft) + officeRows(draft: draft)).map(\.rowID)
+    }
+
+    /// Return on a highlighted row: flips it exactly like clicking its checkbox.
+    static func toggleEnabled(rowID: String, draft: InstanceEditorDraft, mode: InstanceEditorMode) {
+        let rows = relationshipRows(draft: draft) + officeRows(draft: draft)
+        guard let row = rows.first(where: { $0.rowID == rowID }) else { return }
+        setEnabled(!row.isEnabled, row: row, draft: draft, mode: mode)
+    }
+
+    private var relationshipRows: [ChecklistRow] { Self.relationshipRows(draft: draft) }
+    private var officeRows: [ChecklistRow] { Self.officeRows(draft: draft) }
+
+    private static func relationshipRows(draft: InstanceEditorDraft) -> [ChecklistRow] {
         var rows: [ChecklistRow] = []
         // Office kinds render in their own section below (the filter is
         // belt-and-braces for .office, which is never standalone).
@@ -73,7 +94,7 @@ struct PersonQueryChecklist: View {
                         kind: .childrenWith,
                         partnerEntryID: partner.id,
                         officeEntryID: nil,
-                        title: "Children with \(partnerLabel(partner))",
+                        title: "Children with \(partnerLabel(partner, draft: draft))",
                         showsEmptyWarning: partner.isChildrenQueryEnabled && partner.children.isEmpty,
                         isEnabled: partner.isChildrenQueryEnabled,
                         interval: partner.childrenQueryInterval,
@@ -88,7 +109,7 @@ struct PersonQueryChecklist: View {
                 partnerEntryID: nil,
                 officeEntryID: nil,
                 title: kind.displayName,
-                showsEmptyWarning: enabled && answerWouldBeEmpty(kind),
+                showsEmptyWarning: enabled && answerWouldBeEmpty(kind, draft: draft),
                 isEnabled: enabled,
                 interval: draft.personQueryIntervalsByKind[kind],
                 priority: draft.personQueryPrioritiesByKind[kind] ?? QUERY_PRIORITY_DEFAULT
@@ -97,7 +118,7 @@ struct PersonQueryChecklist: View {
         return rows
     }
 
-    private var officeRows: [ChecklistRow] {
+    private static func officeRows(draft: InstanceEditorDraft) -> [ChecklistRow] {
         // One row per DISTINCT office — a multi-stint office has ONE shared
         // per-office query, so its cards collapse onto the first card's row
         // (toggling writes every sibling card; see setEnabled).
@@ -123,7 +144,7 @@ struct PersonQueryChecklist: View {
             partnerEntryID: nil,
             officeEntryID: nil,
             title: PersonQueryKind.allOffices.displayName,
-            showsEmptyWarning: allOfficesEnabled && answerWouldBeEmpty(.allOffices),
+            showsEmptyWarning: allOfficesEnabled && answerWouldBeEmpty(.allOffices, draft: draft),
             isEnabled: allOfficesEnabled,
             interval: draft.personQueryIntervalsByKind[.allOffices],
             priority: draft.personQueryPrioritiesByKind[.allOffices] ?? QUERY_PRIORITY_DEFAULT
@@ -131,7 +152,7 @@ struct PersonQueryChecklist: View {
         return rows
     }
 
-    private func partnerLabel(_ partner: PersonPartnerDraftEntry) -> String {
+    private static func partnerLabel(_ partner: PersonPartnerDraftEntry, draft: InstanceEditorDraft) -> String {
         switch partner.partner {
         case .instance(let id):
             let name = (draft.personDisplayNamesByID[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -144,7 +165,7 @@ struct PersonQueryChecklist: View {
     /// Whether an enabled query's answer would currently be just "N/A" — a
     /// warning, never a block (Full Siblings is exempt by spec; a per-office
     /// answer always contains the person's own name).
-    private func answerWouldBeEmpty(_ kind: PersonQueryKind) -> Bool {
+    private static func answerWouldBeEmpty(_ kind: PersonQueryKind, draft: InstanceEditorDraft) -> Bool {
         switch kind {
         case .mother: return draft.personMother == nil
         case .father: return draft.personFather == nil
@@ -169,7 +190,7 @@ struct PersonQueryChecklist: View {
                 row.title,
                 isOn: Binding(
                     get: { row.isEnabled },
-                    set: { isOn in setEnabled(isOn, row: row) }
+                    set: { isOn in Self.setEnabled(isOn, row: row, draft: draft, mode: mode) }
                 )
             )
             .toggleStyle(.checkbox)
@@ -226,6 +247,16 @@ struct PersonQueryChecklist: View {
                 }
             }
         }
+        // The same inset and highlight frame as the user query type rows above
+        // (InstanceEditorWindowView.queryTypeCheckboxList); the id is what the
+        // editor scrolls to when the highlight moves here.
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .overlay {
+            RoundedRectangle(cornerRadius: 4)
+                .stroke(row.rowID == highlightedRowID ? Color.blue : Color.clear, lineWidth: 1)
+        }
+        .id("query-type-row-\(row.rowID)")
     }
 
     private func setPriority(_ priority: Int, row: ChecklistRow) {
@@ -243,7 +274,7 @@ struct PersonQueryChecklist: View {
         }
     }
 
-    private func setEnabled(_ isOn: Bool, row: ChecklistRow) {
+    private static func setEnabled(_ isOn: Bool, row: ChecklistRow, draft: InstanceEditorDraft, mode: InstanceEditorMode) {
         if let officeEntryID = row.officeEntryID {
             guard let entry = draft.personOffices.first(where: { $0.id == officeEntryID }) else { return }
             // Every card of the office moves together — the per-office query

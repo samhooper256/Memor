@@ -87,7 +87,10 @@ struct InstanceEditorWindowView: View {
     // Keyboard cursor over the Query Types checklist (nil = inactive). Driven
     // by the Highlight Query Types shortcut + arrows/Return, like the
     // Collections checklist's search-field navigation.
-    @State private var highlightedQueryTypeID: Int64?
+    /// The query panel's keyboard highlight (⌘E, then ↑/↓, Return toggles):
+    /// "qt:<id>" for a user query type, or a PersonQueryChecklist row id for
+    /// a Person's built-in query. nil = highlight off.
+    @State private var highlightedQueryRowKey: String?
     @State private var isBoundaryMapPickerPresented = false
 
     private var selectedType: FlashcardType? {
@@ -301,17 +304,20 @@ struct InstanceEditorWindowView: View {
         .background {
             QueryTypeHighlightKeyHandler(
                 shortcutSettings: shortcutSettings,
-                isEnabled: !isPointMapSelected && !isBoundaryMapSelected && !draft.queryTypes.isEmpty,
-                isActive: highlightedQueryTypeID != nil,
+                // A Person always has rows (its built-in checklist), with or
+                // without user query types.
+                isEnabled: !isPointMapSelected && !isBoundaryMapSelected
+                    && (!draft.queryTypes.isEmpty || isPersonSelected),
+                isActive: highlightedQueryRowKey != nil,
                 onToggleActivation: toggleQueryTypeHighlightActivation,
                 onMoveUp: { moveQueryTypeHighlight(by: -1) },
                 onMoveDown: { moveQueryTypeHighlight(by: 1) },
                 onToggleChecked: toggleHighlightedQueryTypeChecked,
-                onDeactivate: { highlightedQueryTypeID = nil }
+                onDeactivate: { highlightedQueryRowKey = nil }
             )
         }
         .onChange(of: draft.selectedTypeID) { _, _ in
-            highlightedQueryTypeID = nil
+            highlightedQueryRowKey = nil
         }
         .overlay(alignment: .topTrailing) {
             if let toast {
@@ -2009,6 +2015,7 @@ struct InstanceEditorWindowView: View {
                                 PersonQueryChecklist(
                                     draft: draft,
                                     mode: mode,
+                                    highlightedRowID: highlightedQueryRowKey,
                                     onPreview: { kind, partnerEntryID, officeEntryID in
                                         openPersonQueryPreview(kind: kind, partnerEntryID: partnerEntryID, officeEntryID: officeEntryID)
                                     },
@@ -2021,9 +2028,9 @@ struct InstanceEditorWindowView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-                .onChange(of: highlightedQueryTypeID) { _, id in
-                    guard let id else { return }
-                    proxy.scrollTo("query-type-row-\(id)", anchor: nil)
+                .onChange(of: highlightedQueryRowKey) { _, key in
+                    guard let key else { return }
+                    proxy.scrollTo("query-type-row-\(key)", anchor: nil)
                 }
             }
         }
@@ -2132,30 +2139,47 @@ struct InstanceEditorWindowView: View {
 
     // MARK: - Query type keyboard highlight
 
+    /// The highlightable rows in display order: the user query types
+    /// ("qt:<id>"), then — for a Person — the built-in checklist's rows
+    /// (relationship kinds with the per-partner "Children with" rows, then the
+    /// offices and All Offices), keyed by the checklist's own row ids.
+    private var queryHighlightRowKeys: [String] {
+        var keys = displayedQueryTypes.map { "qt:\($0.id)" }
+        if isPersonSelected {
+            keys += PersonQueryChecklist.rowIDs(draft: draft)
+        }
+        return keys
+    }
+
     private func toggleQueryTypeHighlightActivation() {
-        if highlightedQueryTypeID != nil {
-            highlightedQueryTypeID = nil
+        if highlightedQueryRowKey != nil {
+            highlightedQueryRowKey = nil
         } else {
-            highlightedQueryTypeID = displayedQueryTypes.first?.id
+            highlightedQueryRowKey = queryHighlightRowKeys.first
         }
     }
 
     private func moveQueryTypeHighlight(by delta: Int) {
-        let list = displayedQueryTypes
-        guard !list.isEmpty else { return }
-        guard let current = highlightedQueryTypeID,
-              let index = list.firstIndex(where: { $0.id == current }) else {
-            highlightedQueryTypeID = list.first?.id
+        let keys = queryHighlightRowKeys
+        guard !keys.isEmpty else { return }
+        guard let current = highlightedQueryRowKey,
+              let index = keys.firstIndex(of: current) else {
+            highlightedQueryRowKey = keys.first
             return
         }
         // Wrap around at both ends.
-        highlightedQueryTypeID = list[(index + delta + list.count) % list.count].id
+        highlightedQueryRowKey = keys[(index + delta + keys.count) % keys.count]
     }
 
     private func toggleHighlightedQueryTypeChecked() {
-        guard let id = highlightedQueryTypeID,
-              let queryType = draft.queryTypes.first(where: { $0.id == id }) else { return }
-        setQueryTypeChecked(queryType, isSelected: !draft.selectedQueryTypeIDs.contains(id))
+        guard let key = highlightedQueryRowKey else { return }
+        if key.hasPrefix("qt:") {
+            guard let id = Int64(key.dropFirst(3)),
+                  let queryType = draft.queryTypes.first(where: { $0.id == id }) else { return }
+            setQueryTypeChecked(queryType, isSelected: !draft.selectedQueryTypeIDs.contains(id))
+        } else if isPersonSelected {
+            PersonQueryChecklist.toggleEnabled(rowID: key, draft: draft, mode: mode)
+        }
     }
 
     private var queryTypeCheckboxList: some View {
@@ -2216,9 +2240,9 @@ struct InstanceEditorWindowView: View {
                 .padding(.vertical, 3)
                 .overlay {
                     RoundedRectangle(cornerRadius: 4)
-                        .stroke(queryType.id == highlightedQueryTypeID ? Color.blue : Color.clear, lineWidth: 1)
+                        .stroke("qt:\(queryType.id)" == highlightedQueryRowKey ? Color.blue : Color.clear, lineWidth: 1)
                 }
-                .id("query-type-row-\(queryType.id)")
+                .id("query-type-row-qt:\(queryType.id)")
             }
         }
     }

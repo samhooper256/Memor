@@ -45,7 +45,7 @@ Memor/
     AddInstanceTabBar.swift         Add Instance tab strip (chips + X + "+") and the window-scoped ⌘1–⌘9/⌘W key monitor (non-customizable)
     InstanceFieldEditor.swift       Per-field editor cell (text/boolean/sex), InstanceTextView (NSViewRepresentable), AddInstanceFieldFocusController
     PersonSlotsEditor.swift         Person editor's Relationships panel: parent slots, partner cards, synced Children box, person picker popover with bare-name entry
-    PersonQueryChecklist.swift      Built-in Person query checkboxes (Relationships per kind + per partner; Offices per holding + All Offices) with enabled-but-empty warnings, preview, and reset
+    PersonQueryChecklist.swift      Built-in Person query checkboxes (Relationships per kind + per partner; Offices per holding + All Offices) with enabled-but-empty warnings, preview, and reset; its rows join the editor's ⌘E keyboard highlight after the user query types (`rowIDs(draft:)` gives the display order, `toggleEnabled(rowID:draft:mode:)` is Return; the editor's `highlightedQueryRowKey` is "qt:<id>" for a user query type or a checklist `rowID`, and every row carries `.id("query-type-row-<key>")` for the scroll)
     PersonOfficesEditor.swift       Person editor's Offices panel: ordered office cards (dates/note, predecessor/successor chips) + office picker popover with inline create
     HyperlinkSearch.swift           ⌘K hyperlink-search popup: controller, state, panel, text field, popup view. Instances mode orders "smartly" when the TYPED text is one plain-string component (quoted or not, `literal:` or bare; the pre-filter is ignored; anything with an operator, parenthesis or keyword prefix is left alone): instances whose primary field — partially rendered, tags dropped — starts with it (case-insensitive) come first in alphabetical order, the rest keep their order (`hoistingPrefixMatches`/`simpleLiteral`, applied before the 100-row cut so no prefix match is lost); each Instances row shows the instance's type name in blue after the primary field (`HyperlinkInstanceRow` carries the section's type name through the flattening), as Queries rows show the query type in magenta
     CollectionSelector.swift        Collections panel search field + checklist row
@@ -273,7 +273,7 @@ navigates to the linked instance).
 | Study / Query Preview — Quick Graph: opens the `quick-graph` window on the current (Study) or previewed instance with the last-used option, or the defaults (no reveal gate; see StudyModeView) | ⌘G |
 | Instance editor — Insert Image or Audio (images or .mp3; inserts `<img>` / `<audio controls>`) | ⌘O |
 | Instance editor — Save | ⌘S |
-| Instance editor — Highlight Query Types (then ↑/↓ move w/ wrap, Return toggles) | ⌘E |
+| Instance editor — Highlight Query Types (then ↑/↓ move w/ wrap through the user query types and, for a Person, the built-in checklist's rows — relationship kinds, "Children with…", offices, All Offices; Return toggles the highlighted row) | ⌘E |
 | Instance editor — Open Priority Menu (pops the instance priority badge's menu; ↑/↓ then Return pick) | ⌘/ |
 | Types page — Save current editor | ⌘S |
 | Query Search — Reset Due Dates | ⌘R |
