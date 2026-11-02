@@ -1,0 +1,58 @@
+//
+//  QuitGuard.swift
+//  Memor
+//
+//  The app delegate's quit confirmation. Add Instance tabs are in-memory
+//  drafts and the Edit Instance window has no autosave or modified-tracking,
+//  so ⌘Q used to end the process with them, silently. (2026-11-01: an
+//  accidental ⌘Q — aimed at ⌘W to close the Search window — took an
+//  in-progress Person edit with it. The unified log showed AppKit's
+//  performKeyEquivalent: → sendAction: → terminate: and a clean exit 0, which
+//  looked exactly like a crash to the user; a normal exit writes no crash
+//  report, so there was nothing in DiagnosticReports.) Quitting now asks
+//  first while any Add tab is dirty or the Edit Instance window is open —
+//  open, not modified: Edit mode keeps no baseline, so that half of the check
+//  is deliberately conservative.
+//
+
+import AppKit
+import SwiftUI
+
+final class MemorAppDelegate: NSObject, NSApplicationDelegate {
+    /// The Add Instance window's tabs; MemorApp sets it at launch.
+    weak var addInstanceWindowState: AddInstanceWindowState?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let dirtyTabCount = addInstanceWindowState?.drafts.filter(\.isDirty).count ?? 0
+        // The same window test as QueryPreviewWindowView.isEditInstanceWindowOpen:
+        // a minimized window still holds the edit.
+        let isEditWindowOpen = NSApp.windows.contains { window in
+            (window.isVisible || window.isMiniaturized)
+                && (window.identifier?.rawValue == "edit-instance" || window.title == "Edit Instance")
+        }
+        guard dirtyTabCount > 0 || isEditWindowOpen else { return .terminateNow }
+
+        var reasons: [String] = []
+        if dirtyTabCount > 0 {
+            reasons.append(dirtyTabCount == 1
+                ? "an Add Instance tab has unsaved content"
+                : "\(dirtyTabCount) Add Instance tabs have unsaved content")
+        }
+        if isEditWindowOpen {
+            reasons.append("the Edit Instance window is open")
+        }
+        let summary = reasons.joined(separator: ", and ")
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Quit with unsaved work?"
+        alert.informativeText = summary.prefix(1).uppercased() + String(summary.dropFirst())
+            + ". Anything not saved will be lost."
+        // Return cancels (the safe choice for an accidental ⌘Q); NSAlert also
+        // maps Escape to a button titled "Cancel".
+        alert.addButton(withTitle: "Cancel")
+        let quitButton = alert.addButton(withTitle: "Quit Anyway")
+        quitButton.hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
+}

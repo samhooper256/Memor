@@ -49,6 +49,8 @@ struct MemorApp: App {
     @StateObject private var developerState = DeveloperState.shared
     @State private var hasPerformedInitialStacksRefresh = false
     @Environment(\.openWindow) private var openWindow
+    // Quit confirmation for unsaved editor work (Shared/QuitGuard.swift).
+    @NSApplicationDelegateAdaptor(MemorAppDelegate.self) private var appDelegate
     private let appDatabase: AppDatabase
     private let mcpServer: MemorMCPServer
 
@@ -88,6 +90,8 @@ struct MemorApp: App {
                 // main window, so its window state flows through here too.
                 .environmentObject(manageOfficesWindowState)
                 .task {
+                    // The quit guard counts the Add window's dirty tabs.
+                    appDelegate.addInstanceWindowState = addInstanceWindowState
                     guard !hasPerformedInitialStacksRefresh else { return }
                     hasPerformedInitialStacksRefresh = true
 
