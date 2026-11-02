@@ -1450,10 +1450,12 @@ struct InstanceEditorWindowView: View {
                             Menu("Enable Queries") {
                                 Button("Forward") { setBoundaryMapEntriesEnabled(refs, forward: true, reverse: nil) }
                                 Button("Reverse") { setBoundaryMapEntriesEnabled(refs, forward: nil, reverse: true) }
+                                Button("All") { setBoundaryMapEntriesEnabled(refs, forward: true, reverse: true) }
                             }
                             Menu("Disable Queries") {
                                 Button("Forward") { setBoundaryMapEntriesEnabled(refs, forward: false, reverse: nil) }
                                 Button("Reverse") { setBoundaryMapEntriesEnabled(refs, forward: nil, reverse: false) }
+                                Button("All") { setBoundaryMapEntriesEnabled(refs, forward: false, reverse: false) }
                             }
                             // Draft-only like enabling: written on save.
                             Menu("Set Priority") {
