@@ -29,7 +29,8 @@ private struct SearchHelpComponent: Identifiable {
             if let color = segment.color {
                 piece = piece.foregroundColor(color)
             }
-            return partial + piece
+            // Text interpolation is the replacement for `+` (deprecated in macOS 26).
+            return Text("\(partial)\(piece)")
         }
     }
 }
