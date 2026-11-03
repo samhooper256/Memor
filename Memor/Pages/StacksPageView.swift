@@ -605,7 +605,7 @@ private struct StackDetailPageView: View {
             searchSaveTask = Task {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard !Task.isCancelled else { return }
-                await saveSearch(newValue)
+                saveSearch(newValue)
             }
         }
         .onChange(of: description) { _, newValue in
