@@ -388,7 +388,7 @@ enum MemorMCPTools {
 
     private static func listTypes(appDatabase: AppDatabase) throws -> [TypeSummaryDTO] {
         let types = try appDatabase.fetchTypes()
-        return types.map(TypeSummaryDTO.init)
+        return types.map { TypeSummaryDTO($0) }
     }
 
     private static func getType(typeID: Int64, includeCode: Bool, appDatabase: AppDatabase) throws -> TypeDetailDTO {
@@ -407,7 +407,7 @@ enum MemorMCPTools {
             isPerson: type.isPerson,
             instanceCount: type.instanceCount,
             css: includeCode ? type.css : nil,
-            fields: fields.map(FieldDTO.init),
+            fields: fields.map { FieldDTO($0) },
             queryTypes: queryTypes.map { QueryTypeDTO($0, includeCode: includeCode) },
             builtinQueryKinds: type.isPerson ? PersonQueryKind.allCases.map(\.rawValue) : nil
         )
@@ -487,7 +487,7 @@ enum MemorMCPTools {
     private static func updateQueryTypeTool(arguments: [String: Value], appDatabase: AppDatabase) throws -> CallTool.Result {
         let queryType = try requireQueryType(try arguments.requireInt64("query_type_id"), appDatabase: appDatabase)
         _ = try requireCodeEditableType(queryType.typeID, appDatabase: appDatabase)
-        let name = try arguments.optionalString("name").map(requireQueryTypeName)
+        let name = try arguments.optionalString("name").map { try requireQueryTypeName($0) }
         let questionHTML = try arguments.optionalString("question_html")
         let answerHTML = try arguments.optionalString("answer_html")
         guard name != nil || questionHTML != nil || answerHTML != nil else {
@@ -1311,7 +1311,7 @@ enum MemorMCPTools {
     private static func listOffices(arguments: [String: Value], appDatabase: AppDatabase) throws -> CallTool.Result {
         let query = try arguments.optionalString("query")
         let offices = try appDatabase.fetchOffices(matching: query)
-        return try jsonResult(offices.map(OfficeSummaryDTO.init))
+        return try jsonResult(offices.map { OfficeSummaryDTO($0) })
     }
 
     private static func createOfficeTool(arguments: [String: Value], appDatabase: AppDatabase) throws -> CallTool.Result {
@@ -1919,7 +1919,7 @@ enum MemorMCPTools {
 
     private static func createCollection(name: String, defaultPriority: Int64?, appDatabase: AppDatabase) throws -> CollectionDTO {
         // Validate before creating so a bad priority leaves nothing behind.
-        let priority = try defaultPriority.map(validatedPriority)
+        let priority = try defaultPriority.map { try validatedPriority($0) }
         let collection = try appDatabase.createCollection(name: name)
         if let priority {
             try appDatabase.setCollectionDefaultPriority(collectionID: collection.id, priority: priority)
@@ -1994,7 +1994,7 @@ enum MemorMCPTools {
                 typeName: section.typeName,
                 totalCount: totalCount,
                 truncated: taken.count < totalCount,
-                queries: taken.map(QuerySearchResultDTO.init)
+                queries: taken.map { QuerySearchResultDTO($0) }
             )
         }
     }
@@ -4024,7 +4024,7 @@ private struct PointMapInstanceDTO: Encodable {
         showAllPointsInQuestion = instance.instance.showAllPointsInQuestion
         pointSize = instance.instance.pointSize.rawValue
         boundaryIds = instance.boundaryIDs
-        points = instance.points.map(PointMapPointDTO.init)
+        points = instance.points.map { PointMapPointDTO($0) }
     }
 }
 
@@ -4070,7 +4070,7 @@ private struct BoundaryMapInstanceDTO: Encodable {
         defaultCenterLng = instance.instance.defaultCenterLng
         defaultZoom = instance.instance.defaultZoom
         showAllBoundariesInQuestion = instance.instance.showAllBoundariesInQuestion
-        attachments = instance.attachments.map(BoundaryAttachmentDTO.init)
+        attachments = instance.attachments.map { BoundaryAttachmentDTO($0) }
     }
 }
 
