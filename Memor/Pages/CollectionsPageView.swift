@@ -745,7 +745,7 @@ private struct CollectionDetailPageView: View {
     private func setInstancePriority(_ priority: Int, for instanceIDs: Set<Int64>) {
         // `errorMessage` would replace the whole table, so a failure here is
         // silent like the delete path's.
-        try? appDatabase.setInstancePriority(instanceIDs: instanceIDs, priority: priority)
+        _ = try? appDatabase.setInstancePriority(instanceIDs: instanceIDs, priority: priority)
         NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
     }
 
