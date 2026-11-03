@@ -13,7 +13,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
 
-func uniteQuestionAndAnswerWithDefaultSeparator(questionHTML: String, answerHTML: String) -> String {
+// Pure string formatting, so callable from database read/write closures
+// (makePersonStudyQuery builds the answer inside one).
+nonisolated func uniteQuestionAndAnswerWithDefaultSeparator(questionHTML: String, answerHTML: String) -> String {
     return "\(questionHTML)\n\n<hr>\n\n\(answerHTML)"
 }
 
