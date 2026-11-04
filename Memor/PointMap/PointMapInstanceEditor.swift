@@ -96,8 +96,12 @@ final class AddPointPopupController: ObservableObject {
             },
             onResetForward: onResetForward,
             onResetReverse: onResetReverse,
-            onClose: { [weak self] in
-                self?.close()
+            onClose: { [weak self] state in
+                // Only the current popup may close the controller's panel: a
+                // replaced popup's deferred resign-key callback must not take
+                // its replacement down.
+                guard let self, state === self.popupState else { return }
+                self.close()
             }
         )
         self.popupState = popupState
@@ -135,6 +139,10 @@ final class AddPointPopupController: ObservableObject {
     }
 
     func close() {
+        // Detach the delegate before ordering out: the panel resigns key as it
+        // goes, and the old state's windowDidResignKey would otherwise close
+        // whichever panel is current by the time its deferred block runs.
+        panel?.delegate = nil
         panel?.orderOut(nil)
         panel = nil
         popupState = nil
@@ -167,7 +175,8 @@ final class AddPointPopupState: NSObject, ObservableObject, NSWindowDelegate {
     let onSubmit: (String, Double, Double, Bool, Bool, String, Int, Int) -> Void
     let onResetForward: (() -> Void)?
     let onResetReverse: (() -> Void)?
-    let onClose: () -> Void
+    /// Passed the state itself so the controller can ignore a stale popup.
+    let onClose: (AddPointPopupState) -> Void
 
     weak var panel: NSPanel?
 
@@ -186,7 +195,7 @@ final class AddPointPopupState: NSObject, ObservableObject, NSWindowDelegate {
         onSubmit: @escaping (String, Double, Double, Bool, Bool, String, Int, Int) -> Void,
         onResetForward: (() -> Void)?,
         onResetReverse: (() -> Void)?,
-        onClose: @escaping () -> Void
+        onClose: @escaping (AddPointPopupState) -> Void
     ) {
         self.name = initialName
         self.hint = initialHint
@@ -236,7 +245,7 @@ final class AddPointPopupState: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func close() {
-        onClose()
+        onClose(self)
     }
 
     func wrapNameSelection(openTag: String, closeTag: String) {

@@ -81,6 +81,16 @@ struct InstanceEditorWindowView: View {
     // The boundary list row whose right-click → Rename… popover is open.
     @State private var boundaryMapRenameTarget: BoundaryMapEntryRef?
     @StateObject private var pointMapPointController = AddPointPopupController()
+    /// This editor's NSWindow (from the HostWindowReader in the background),
+    /// for presenting the auto-opened Edit Point popup from it once it is key.
+    @State private var hostWindow: NSWindow?
+    /// The point whose Edit Point popup an open request asked for
+    /// (`requestedAutoEditPointID`), parked until the window is key — see
+    /// presentPendingAutoEditPointIfReady.
+    @State private var pendingAutoEditPointRef: PointMapEntryRef?
+    /// Identifies the latest settle timer of presentPendingAutoEditPointIfReady;
+    /// an older timer that fires finds its nonce stale and stands down.
+    @State private var autoEditPointSettleNonce = UUID()
     @StateObject private var movePointsPickerController = PickerPanelController()
     @State private var isBoundaryPickerPresented = false
     @State private var isIDCopyButtonHovered = false
@@ -254,6 +264,15 @@ struct InstanceEditorWindowView: View {
         .padding(.horizontal, 12)
         .frame(minWidth: 760, minHeight: 420)
         .background { keyCommandHandler }
+        .background {
+            HostWindowReader(
+                onWindow: { window in
+                    hostWindow = window
+                    presentPendingAutoEditPointIfReady()
+                },
+                onWindowDidBecomeKey: { presentPendingAutoEditPointIfReady() }
+            )
+        }
         .task {
             await loadInitialData()
         }
@@ -293,6 +312,7 @@ struct InstanceEditorWindowView: View {
         .onDisappear {
             // Floating panels outlive the editor subtree (tab switch or window
             // close) unless closed explicitly.
+            pendingAutoEditPointRef = nil
             pointMapPointController.close()
             movePointsPickerController.close()
             hyperlinkSearchController.close()
@@ -997,8 +1017,38 @@ struct InstanceEditorWindowView: View {
         }
     }
 
-    private func presentEditPointPopup(for ref: PointMapEntryRef) {
-        let window = NSApp.keyWindow
+    /// Presents the Edit Point popup an open request asked for (a point row
+    /// double-clicked in the Search window; Study's and the Query Preview's
+    /// Edit Instance on a PointMap query) — only once this window IS key, and
+    /// from this window. The popup is a key-taking panel that closes itself on
+    /// resigning key, and SwiftUI's openWindow makes a new window key some time
+    /// after the view has appeared and loaded (after its first layout, which
+    /// for the PointMap editor's map view can outlast any fixed delay): the old
+    /// 0.15 s timer presented the popup over the still-key opener, and the
+    /// edit window taking key status a moment later killed it — the "flashes
+    /// and disappears" report from Study mode (Nov 2026). So the request is
+    /// parked in `pendingAutoEditPointRef` and this runs from whichever comes
+    /// last: the load, the host window's report, or the window becoming key.
+    /// A short settle delay keeps the popup clear of the window's own
+    /// ordering; another key change meanwhile restarts it (the nonce), and a
+    /// check that fails leaves the request parked for the next key change.
+    private func presentPendingAutoEditPointIfReady() {
+        guard pendingAutoEditPointRef != nil, let window = hostWindow, window.isKeyWindow else { return }
+        let nonce = UUID()
+        autoEditPointSettleNonce = nonce
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            guard autoEditPointSettleNonce == nonce,
+                  let ref = pendingAutoEditPointRef,
+                  let window = hostWindow, window.isKeyWindow else { return }
+            pendingAutoEditPointRef = nil
+            presentEditPointPopup(for: ref, from: window)
+        }
+    }
+
+    /// `window` positions the popup and must be key, or the popup is dismissed
+    /// the moment it opens: the key window for the user's own clicks, the
+    /// editor's window for the parked auto-edit request.
+    private func presentEditPointPopup(for ref: PointMapEntryRef, from window: NSWindow? = NSApp.keyWindow) {
         switch ref {
         case .existing(let id):
             guard let point = draft.pointMapExistingPoints.first(where: { $0.id == id }) else { return }
@@ -2739,6 +2789,8 @@ struct InstanceEditorWindowView: View {
         // endEditing() — belt-and-braces now that card fields use id-keyed
         // bindings).
         focusController.endEditing()
+        // A new load supersedes any parked Edit Point request.
+        pendingAutoEditPointRef = nil
         do {
             if let pointMap = try appDatabase.fetchPointMapInstance(instanceID: instanceID),
                let pointMapTypeID = types.first(where: { $0.isBuiltin && $0.name == POINTMAP_TYPE_NAME })?.id {
@@ -2762,9 +2814,8 @@ struct InstanceEditorWindowView: View {
                 loadPointMapInto(instance: pointMap)
                 if let autoEditPointID = requestedAutoEditPointID,
                    pointMap.points.contains(where: { $0.id == autoEditPointID }) {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                        presentEditPointPopup(for: .existing(autoEditPointID))
-                    }
+                    pendingAutoEditPointRef = .existing(autoEditPointID)
+                    presentPendingAutoEditPointIfReady()
                 }
                 return
             }
