@@ -89,8 +89,9 @@ struct PriorityBadge: View {
 /// A PriorityBadge that drops a 1–10 list down when clicked — or when
 /// `openRequest` changes to a fresh value (the instance editor's Open Priority
 /// Menu shortcut, ⌘/ by default), so a priority can be set by keyboard alone:
-/// the list opens on the current value, ↑/↓ move with wraparound and Return
-/// picks. The list is PriorityPopupController's never-key panel (Shared/
+/// the list opens on the current value, ↑/↓ move with wraparound, Return
+/// picks, and a digit picks outright (1–9 that priority, 0 → 10). The list
+/// is PriorityPopupController's never-key panel (Shared/
 /// PriorityPopup.swift); SwiftUI's Menu can't be opened programmatically.
 struct PriorityMenu: View {
     @Binding var priority: Int

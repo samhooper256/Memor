@@ -3865,7 +3865,7 @@ private struct QueryTypeHighlightKeyHandler: NSViewRepresentable {
                     return event
                 }
 
-                // A priority badge's popup owns ↑/↓/Return/Escape while it shows.
+                // A priority badge's popup owns ↑/↓/Return/Escape and the digits while it shows.
                 if PriorityPopupController.shared.isPresented { return event }
 
                 guard let settings = self.shortcutSettings else { return event }

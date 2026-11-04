@@ -8,7 +8,8 @@
 //  it loses it, which is what the NSMenu had been chosen for) driven by a
 //  local key monitor while it shows. It opens with the current value
 //  highlighted; ↑/↓ move with wraparound (highest first, so ↑ raises), Return
-//  picks, Escape closes, hovering highlights, a click picks, and any click
+//  picks the highlight, a digit picks outright (1–9 that priority, 0 → 10),
+//  Escape closes, hovering highlights, a click picks, and any click
 //  elsewhere, the host window resigning key / resizing / closing, or the app
 //  deactivating closes it. A window's own Escape monitor sees the key before
 //  this controller's does, so such monitors call `dismissIfPresented()` first
@@ -158,6 +159,13 @@ final class PriorityPopupController: NSObject {
                     self.dismiss()
                     return nil
                 default:
+                    // A digit picks outright: 1–9 that priority, 0 priority 10
+                    // (main row or keypad — matched by character, not key code,
+                    // so any keyboard layout's digit row works).
+                    if let value = Self.priority(forDigitKey: event), state.values.contains(value) {
+                        state.choose(value)
+                        return nil
+                    }
                     return event
                 }
             }
@@ -186,6 +194,16 @@ final class PriorityPopupController: NSObject {
         NotificationCenter.default.addObserver(
             self, selector: #selector(hostChanged(_:)), name: NSApplication.didResignActiveNotification, object: nil
         )
+    }
+
+    /// The priority an unmodified digit key picks: 1–9 themselves, 0 → 10.
+    /// Nil for anything else (letters, the +/- of shifted digits never get
+    /// here — the monitor rejects modified keys first).
+    private static func priority(forDigitKey event: NSEvent) -> Int? {
+        guard let characters = event.charactersIgnoringModifiers,
+              characters.count == 1,
+              let digit = Int(characters), (0...9).contains(digit) else { return nil }
+        return digit == 0 ? 10 : digit
     }
 
     private func removeMonitors() {
