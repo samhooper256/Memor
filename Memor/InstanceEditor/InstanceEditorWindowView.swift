@@ -521,8 +521,12 @@ struct InstanceEditorWindowView: View {
                                 MapPointMarker(
                                     name: entry.name,
                                     size: draft.pointMapPointSize.normalDiameter,
-                                    isHighlighted: false,
-                                    showTooltipOnHover: true
+                                    // The Points list's highlighted (selected) rows: red
+                                    // with the locator ring, as Study's pulse marks the
+                                    // query point.
+                                    isHighlighted: pointMapListSelection.contains(entry.ref),
+                                    showTooltipOnHover: true,
+                                    showsLocatorRing: pointMapListSelection.contains(entry.ref)
                                 ) { hovering in
                                     if hovering {
                                         pointMapHoveredEntryID = entry.id

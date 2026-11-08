@@ -151,7 +151,17 @@ struct MapPointMarker: View {
     let size: CGFloat
     let isHighlighted: Bool
     let showTooltipOnHover: Bool
+    /// A steady magenta ring just outside the marker — the editor's mark for
+    /// a point highlighted in its Points list — in the Study locator pulse's
+    /// magenta (`locatorRingColor`). Drawn past the frame; the hit area stays
+    /// the marker's circle.
+    var showsLocatorRing: Bool = false
     var onHoverChange: (Bool) -> Void = { _ in }
+
+    /// Shared by Study's locator pulse rings and the editor's highlight ring.
+    static let locatorRingColor = Color(nsColor: .magenta)
+    private static let locatorRingGap: CGFloat = 4        // clear space between marker edge and ring, points
+    private static let locatorRingLineWidth: CGFloat = 2
 
     @State private var isHovered = false
 
@@ -163,6 +173,17 @@ struct MapPointMarker: View {
                     .stroke(isHighlighted ? Color.white : Color.black.opacity(0.3), lineWidth: 1)
             }
             .frame(width: size, height: size)
+            .overlay {
+                if showsLocatorRing {
+                    // The stroke straddles its path, so the path's diameter is
+                    // the marker's plus the gap and half the line on each side.
+                    let diameter = size + 2 * (Self.locatorRingGap + Self.locatorRingLineWidth / 2)
+                    Circle()
+                        .stroke(Self.locatorRingColor, lineWidth: Self.locatorRingLineWidth)
+                        .frame(width: diameter, height: diameter)
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Circle())
             .onHover { hovering in
                 isHovered = hovering
@@ -446,7 +467,8 @@ private struct PointLocatorPulseView: View {
     private static let ringCount = 3
     private static let ringGap: CGFloat = 12       // radius step between rings, points
     private static let lineWidth: CGFloat = 2
-    private static let color = Color(nsColor: .magenta)
+    // The editor's list-highlight ring uses the same magenta.
+    private static let color = MapPointMarker.locatorRingColor
 
     var body: some View {
         TimelineView(.animation) { context in
