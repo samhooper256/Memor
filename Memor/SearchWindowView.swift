@@ -112,6 +112,9 @@ struct SearchWindowView: View {
     @State private var errorMessage: String?
     @State private var debounceTask: Task<Void, Never>?
     @State private var searchFocusRequest = UUID()
+    /// Where the next `searchFocusRequest` leaves the caret: Jump to Search Bar
+    /// puts it after the text; opening the window and ⌘F keep the field's own.
+    @State private var searchFocusCaret: SearchFieldFocusCaret = .keep
 
     // Per-mode results.
     @State private var instanceSections: [InstanceSearchSection] = []
@@ -383,8 +386,20 @@ struct SearchWindowView: View {
         .background(SearchWindowKeyHandler(onBacktab: { cycleMode() }, onEscape: { dismiss() }))
         .background {
             FindShortcutKeyHandler(shortcutSettings: shortcutSettings) {
+                searchFocusCaret = .keep
                 searchFocusRequest = UUID()
             }
+        }
+        .background {
+            // Jump to Search Bar (⌘S by default): focus the box from anywhere in
+            // the window — the results list included — with the caret after
+            // the text, ready to extend the search.
+            ShortcutActionsKeyHandler(shortcutSettings: shortcutSettings, handlers: [
+                (.searchFocusSearchBar, {
+                    searchFocusCaret = .end
+                    searchFocusRequest = UUID()
+                }),
+            ])
         }
         .task {
             await resetAndFocusSearch()
@@ -479,6 +494,7 @@ struct SearchWindowView: View {
                     searchFieldPlaceholder,
                     text: $searchQuery,
                     focusRequest: searchFocusRequest,
+                    focusCaret: searchFocusCaret,
                     highlightsNoQueries: windowState.mode == .instances,
                     // Points & Boundaries rejects every completable component.
                     autocomplete: windowState.mode == .pointsAndBoundaries ? nil : SearchAutocompleteProvider(appDatabase: appDatabase),
@@ -893,6 +909,7 @@ struct SearchWindowView: View {
         let initialText = windowState.requestedSearchText ?? windowState.persistedSearchText
         searchQuery = initialText
         debouncedSearchQuery = initialText
+        searchFocusCaret = .keep
         searchFocusRequest = UUID()
         await loadCollectionMembershipIfNeeded()
         await runSearch(for: initialText)

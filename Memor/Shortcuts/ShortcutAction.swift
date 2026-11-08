@@ -89,6 +89,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     // Search windows
     case searchRefresh
     case searchResetDueDates
+    case searchFocusSearchBar
 
     var id: String { rawValue }
 
@@ -140,6 +141,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .typesSaveCurrent: return "Save Current Editor"
         case .searchRefresh: return "Refresh Search"
         case .searchResetDueDates: return "Reset Due Dates"
+        case .searchFocusSearchBar: return "Jump to Search Bar"
         }
     }
 
@@ -164,7 +166,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
             return .editor
         case .typesSaveCurrent:
             return .types
-        case .searchRefresh, .searchResetDueDates:
+        case .searchRefresh, .searchResetDueDates, .searchFocusSearchBar:
             return .search
         }
     }
@@ -232,6 +234,11 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         // Refresh took ⌘R (Nov 2026); Reset Due Dates moved to ⌘⇧R.
         case .searchRefresh: return KeyBinding(key: "R", modifiers: .command)
         case .searchResetDueDates: return KeyBinding(key: "R", modifiers: [.command, .shift])
+        // Focuses the Search window's box with the caret at the end of its text.
+        // ⌘S is also Save (editor), Open Graph Settings and Save Current Editor
+        // (Types) — window/page-scoped monitors that never coexist, the same
+        // cross-category duplicate as those three already are.
+        case .searchFocusSearchBar: return KeyBinding(key: "S", modifiers: .command)
         }
     }
 }

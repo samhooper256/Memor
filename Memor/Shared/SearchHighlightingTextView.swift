@@ -129,11 +129,21 @@ func highlightedSearchQuery(_ search: String) -> AttributedString {
     return try! AttributedString(result, including: \.appKit)
 }
 
+/// Where a `SearchQueryTextField.focusRequest` leaves the caret.
+enum SearchFieldFocusCaret {
+    /// The field's own selection, as plain focusing leaves it.
+    case keep
+    /// After the last character — the Search window's Jump to Search Bar.
+    case end
+}
+
 struct SearchQueryTextField: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
     let onSubmit: (() -> Void)?
     var focusRequest: UUID?
+    /// Applied with each new `focusRequest`.
+    var focusCaret: SearchFieldFocusCaret
     var onFocusChange: ((Bool) -> Void)?
     var highlightsNoQueries: Bool
     /// Non-nil turns on the completion popup (see SearchAutocomplete.swift):
@@ -147,11 +157,12 @@ struct SearchQueryTextField: NSViewRepresentable {
     var onBacktab: (() -> Void)?
     var onMoveDown: (() -> Void)?
 
-    init(_ placeholder: String, text: Binding<String>, onSubmit: (() -> Void)? = nil, focusRequest: UUID? = nil, highlightsNoQueries: Bool = true, autocomplete: SearchAutocompleteProvider? = nil, grammar: SearchAutocompleteGrammar = .search, onFocusChange: ((Bool) -> Void)? = nil, onTab: (() -> Void)? = nil, onBacktab: (() -> Void)? = nil, onMoveDown: (() -> Void)? = nil) {
+    init(_ placeholder: String, text: Binding<String>, onSubmit: (() -> Void)? = nil, focusRequest: UUID? = nil, focusCaret: SearchFieldFocusCaret = .keep, highlightsNoQueries: Bool = true, autocomplete: SearchAutocompleteProvider? = nil, grammar: SearchAutocompleteGrammar = .search, onFocusChange: ((Bool) -> Void)? = nil, onTab: (() -> Void)? = nil, onBacktab: (() -> Void)? = nil, onMoveDown: (() -> Void)? = nil) {
         self.placeholder = placeholder
         self._text = text
         self.onSubmit = onSubmit
         self.focusRequest = focusRequest
+        self.focusCaret = focusCaret
         self.highlightsNoQueries = highlightsNoQueries
         self.autocomplete = autocomplete
         self.grammar = grammar
@@ -235,7 +246,7 @@ struct SearchQueryTextField: NSViewRepresentable {
             context.coordinator.autocompleteController.dismiss()
         }
         if let focusRequest {
-            context.coordinator.applyFocusRequest(focusRequest)
+            context.coordinator.applyFocusRequest(focusRequest, caret: focusCaret)
         }
     }
 
@@ -281,11 +292,14 @@ struct SearchQueryTextField: NSViewRepresentable {
             textView.selectedRanges = selectedRanges
         }
 
-        func applyFocusRequest(_ focusRequest: UUID) {
+        func applyFocusRequest(_ focusRequest: UUID, caret: SearchFieldFocusCaret) {
             guard lastAppliedFocusRequest != focusRequest, let textView else { return }
             lastAppliedFocusRequest = focusRequest
             DispatchQueue.main.async {
                 textView.window?.makeFirstResponder(textView)
+                if caret == .end {
+                    textView.setSelectedRange(NSRange(location: (textView.string as NSString).length, length: 0))
+                }
             }
         }
     }

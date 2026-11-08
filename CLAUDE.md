@@ -16,7 +16,7 @@ Memor/
   AppDatabase.swift                 Database class + init + CRUD + search parsing + SRS (large; incremental splits underway — see Database/)
   Utilities.swift                   Cross-cutting helpers (QueryRenderContent etc.) that don't yet belong elsewhere; the display-field partial rendering lives here — `fieldDisplayRuns` (the rules: `<br>`→"; ", `<b>`/`<i>` styled and dropped, other tags dropped keeping inner text, self-closing tags vanish, entities literal) feeding `formatFieldDisplayValue` (AttributedString for rows), `fieldDisplayHTML` (escaped text + `<b>`/`<i>`, the Graph tooltips) and `fieldDisplayPlainText` (what ⌘F on the Graph matches)
   AddInstanceWindowView.swift       AddInstanceWindowState (tab drafts + selection), EditInstanceWindowState, QueryPreviewWindowState, AddInstanceWindowView (tab container + tab-close/discard flow), EditInstanceWindowView
-  SearchWindowView.swift            Unified "Search" window: SearchWindowState + SearchMode (Instances/Queries/Points & Boundaries), Shift+Tab to switch modes
+  SearchWindowView.swift            Unified "Search" window: SearchWindowState + SearchMode (Instances/Queries/Points & Boundaries), Shift+Tab to switch modes; Jump to Search Bar (`.searchFocusSearchBar`, ⌘S, via a `ShortcutActionsKeyHandler`) refocuses the box with the caret after its text (`searchFocusCaret = .end` + a fresh `searchFocusRequest`; the open-time and ⌘F focus requests set `.keep`)
   QueryPreviewWindowView.swift      Query preview WKWebView window. Quick Graph works here as in Study — ⌘G (the last-used option, or the defaults) and the right-click "Quick Graph" submenu on the previewed HTML query — on the previewed instance (`persistedInstanceID`: an Add-mode draft preview has nothing to graph; no kind gate, a map instance just gets the window's "no node" message)
   TypesPageView.swift               Types list view + TypeRowView
   Database/
@@ -80,7 +80,7 @@ Memor/
     WindowKeyCommandHandler.swift   Background NSViewRepresentable wiring ⌘Return/⌘S/⌘B/⌘I/⌘O/⌘J/⌘L/⌘T/Esc
     PlainTextEditor.swift           NSTextView wrapper for plain-text fields
     PlainCodeTextView.swift         Code editor NSTextView + FocusedEditor + query-type editor split view
-    SearchHighlightingTextView.swift Search field (`SearchQueryTextField`) + highlight rendering used across search windows; forwards text/selection changes and ↑/↓/Return/Escape to its `SearchAutocompleteController` when given a provider
+    SearchHighlightingTextView.swift Search field (`SearchQueryTextField`) + highlight rendering used across search windows; forwards text/selection changes and ↑/↓/Return/Escape to its `SearchAutocompleteController` when given a provider; a fresh `focusRequest` nonce focuses it, and `focusCaret: .end` (default `.keep`) then moves the caret after the text — the Search window's Jump to Search Bar
     SearchAutocompleteEngine.swift  Pure half of search-language autocomplete (Foundation only, scratch-testable): the completable argument at the caret (`context(in:caretLocation:)`, mirroring tokenizeSearchQueryComponents' quote/paren rules), candidate filtering/ranking (`matches`), the whole-component replacement text (`replacement(for:value:)`)
     SearchAutocomplete.swift        The completion popup: `SearchAutocompleteProvider` (candidate lists from the DB), `SearchAutocompleteController` (per-field session, key handling, a never-key child NSPanel anchored just after the triggering colon), `SearchAutocompletePopupView`/`ListView` (count header + thin monospace rows, match in bold accent, id in gray, selection in blue)
     TextSubstitutions.swift         NSTextView.disableAutomaticSubstitutions() + launch-time defaults kill switch
@@ -280,6 +280,7 @@ navigates to the linked instance).
 | Instance editor — Open Priority Menu (drops the instance priority badge's list down with the current value highlighted; ↑/↓ move with wraparound — highest first, so ↑ raises — Return picks the highlight, 1–9 pick that priority and 0 picks 10, Escape closes, ⌘/ again closes) | ⌘/ |
 | Types page — Save current editor | ⌘S |
 | Search — Refresh (re-runs the box's text at once, skipping the debounce; all three modes) | ⌘R |
+| Search — Jump to Search Bar (focuses the search box from anywhere in the window with the caret after its text; all three modes. ⌘F, Find in List, also focuses it but leaves the caret where it was) | ⌘S |
 | Query Search — Reset Due Dates (was ⌘R until Nov 2026, when Refresh took it) | ⌘⇧R |
 
 ## Key Patterns
