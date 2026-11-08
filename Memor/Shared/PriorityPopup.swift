@@ -14,7 +14,11 @@
 //  deactivating closes it. A window's own Escape monitor sees the key before
 //  this controller's does, so such monitors call `dismissIfPresented()` first
 //  (the editor's handleEscape, the Add/Edit Point panel's onEscape) — as with
-//  SearchAutocompleteController.dismissActivePopup().
+//  SearchAutocompleteController.dismissActivePopup(). Study mode's Set
+//  Instance Priority (⌘/) shows the same list centered over the study view
+//  (`present(centeredOver:)`); Study's key monitor stands down while it
+//  shows, closing it on Escape and ⌘/ itself and passing every other key on,
+//  so the rating digits reach this monitor as priorities.
 //
 
 import AppKit
@@ -56,9 +60,56 @@ final class PriorityPopupController: NSObject {
         lastDismissedAnchor === anchor && Date().timeIntervalSince(lastDismissedAt) < 0.3
     }
 
+    /// Closes the popup if `view` presented it — the Study key handler's view
+    /// as it leaves its window (Study exited by a key or menu command while
+    /// the list was up; a click would have closed it already). True when it did.
+    @discardableResult
+    func dismissIfPresented(anchoredTo view: NSView) -> Bool {
+        guard isPresented, anchorView === view else { return false }
+        dismiss()
+        return true
+    }
+
     /// Drops the list down from `anchor` (a badge). Asked again while showing
     /// for the same badge — ⌘/ a second time — it closes instead.
     func present(from anchor: NSView, currentPriority: Int, onSelect: @escaping (Int) -> Void) {
+        present(anchoredTo: anchor, currentPriority: currentPriority, onSelect: onSelect) { anchorRect, size, visibleFrame in
+            // Below the badge's bottom-left corner, like a menu button; above
+            // the badge when that would leave the screen.
+            var frame = NSRect(x: anchorRect.minX, y: anchorRect.minY - size.height, width: size.width, height: size.height)
+            if frame.minY < visibleFrame.minY {
+                frame.origin.y = anchorRect.maxY
+            }
+            if frame.maxX > visibleFrame.maxX {
+                frame.origin.x = max(visibleFrame.minX, visibleFrame.maxX - frame.width)
+            }
+            return frame
+        }
+    }
+
+    /// Shows the list centered over `view` — Study mode's Set Instance
+    /// Priority, over the whole study view. The same toggle rule as
+    /// `present(from:)`: asked again for the same view, it closes.
+    func present(centeredOver view: NSView, currentPriority: Int, onSelect: @escaping (Int) -> Void) {
+        present(anchoredTo: view, currentPriority: currentPriority, onSelect: onSelect) { viewRect, size, visibleFrame in
+            var frame = NSRect(
+                x: viewRect.midX - size.width / 2, y: viewRect.midY - size.height / 2,
+                width: size.width, height: size.height
+            )
+            frame.origin.x = min(max(frame.minX, visibleFrame.minX), visibleFrame.maxX - frame.width)
+            frame.origin.y = min(max(frame.minY, visibleFrame.minY), visibleFrame.maxY - frame.height)
+            return frame
+        }
+    }
+
+    /// The shared presenter: `placement` turns the anchor's screen rect, the
+    /// list's size and the screen's visible frame into the panel's frame.
+    private func present(
+        anchoredTo anchor: NSView,
+        currentPriority: Int,
+        onSelect: @escaping (Int) -> Void,
+        placement: (_ anchorRect: NSRect, _ size: NSSize, _ visibleFrame: NSRect) -> NSRect
+    ) {
         guard let window = anchor.window else { return }
         if isPresented, anchorView === anchor {
             dismiss()
@@ -81,19 +132,10 @@ final class PriorityPopupController: NSObject {
         let size = hostingView.fittingSize
         panel.setContentSize(size)
 
-        // Below the badge's bottom-left corner, like a menu button; above the
-        // badge when that would leave the screen.
         let anchorRect = window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
-        var frame = NSRect(x: anchorRect.minX, y: anchorRect.minY - size.height, width: size.width, height: size.height)
-        if let screen = window.screen ?? NSScreen.main {
-            if frame.minY < screen.visibleFrame.minY {
-                frame.origin.y = anchorRect.maxY
-            }
-            if frame.maxX > screen.visibleFrame.maxX {
-                frame.origin.x = max(screen.visibleFrame.minX, screen.visibleFrame.maxX - frame.width)
-            }
-        }
-        panel.setFrame(frame, display: true)
+        // No screen (unlikely) = no edge to keep clear of.
+        let visibleFrame = (window.screen ?? NSScreen.main)?.visibleFrame ?? .infinite
+        panel.setFrame(placement(anchorRect, size, visibleFrame), display: true)
         if panel.parent !== window {
             panel.parent?.removeChildWindow(panel)
             window.addChildWindow(panel, ordered: .above)

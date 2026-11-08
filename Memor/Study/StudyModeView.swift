@@ -293,6 +293,9 @@ struct StudyModeView: View {
                         // The last-used option, or the defaults. No reveal gate.
                         openQuickGraph(graphSettings.effectiveQuickGraphSelection)
                     },
+                    onSetInstancePriority: { anchorView in
+                        presentInstancePriorityPopup(centeredOver: anchorView)
+                    },
                     onArrowLinkShortcut: { key in
                         // Only after the answer is revealed; mirrors the link-click callbacks below.
                         guard isAnswerRevealed, let currentQuery else { return false }
@@ -581,6 +584,33 @@ struct StudyModeView: View {
         // otherwise clobber the Types-tab navigation below.
         onExit()
         navigationState.navigateToTypeDetail(typeID: typeID)
+    }
+
+    /// Set Instance Priority (⌘/ by default): the editor's priority popup,
+    /// centered over the study view, for the current instance once the answer
+    /// shows — Object and Person queries only; a map query's instance is the
+    /// map, left to its editor. It opens on the instance's OWN priority (the
+    /// checkmark; the response bar's badge shows the effective one). Picking
+    /// writes the instance priority, posts memorDidChangeDatabase for the
+    /// pages, and reloads the pools so every query of the instance carries its
+    /// new effective priority (that badge and the header's top due priority
+    /// included) — like any live refresh, that drops the pending undo. The
+    /// popup's keys: 1–9/0 pick, ↑/↓ + Return, Escape or ⌘/ again closes
+    /// (StudyModeKeyCommandHandler, which otherwise stands down while it shows).
+    private func presentInstancePriorityPopup(centeredOver anchorView: NSView) {
+        guard let currentQuery, isAnswerRevealed, !isCompleted, currentQuery.kind == .standard else { return }
+        let instanceID = currentQuery.instanceID
+        let currentPriority = (try? appDatabase.fetchInstancePriority(instanceID: instanceID)) ?? QUERY_PRIORITY_DEFAULT
+        PriorityPopupController.shared.present(centeredOver: anchorView, currentPriority: currentPriority) { priority in
+            do {
+                try appDatabase.setInstancePriority(instanceIDs: [instanceID], priority: priority)
+            } catch {
+                errorMessage = "Failed to set the instance priority."
+                return
+            }
+            NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
+            Task { await refreshStudySessionLive() }
+        }
     }
 
     private func performUndo() {
@@ -1121,6 +1151,9 @@ private struct StudyModeKeyCommandHandler: NSViewRepresentable {
     let onDuplicateInstance: () -> Void
     let onPlayAudio: () -> Void
     let onQuickGraph: () -> Void
+    /// Passed this handler's view — the study view's full-size background —
+    /// for centering the priority popup over it.
+    let onSetInstancePriority: (NSView) -> Void
     let onArrowLinkShortcut: (LinkShortcutKey) -> Bool
 
     func makeNSView(context: Context) -> KeyCommandHandlingView {
@@ -1136,6 +1169,7 @@ private struct StudyModeKeyCommandHandler: NSViewRepresentable {
         view.onDuplicateInstance = onDuplicateInstance
         view.onPlayAudio = onPlayAudio
         view.onQuickGraph = onQuickGraph
+        view.onSetInstancePriority = onSetInstancePriority
         view.onArrowLinkShortcut = onArrowLinkShortcut
         return view
     }
@@ -1152,6 +1186,7 @@ private struct StudyModeKeyCommandHandler: NSViewRepresentable {
         nsView.onDuplicateInstance = onDuplicateInstance
         nsView.onPlayAudio = onPlayAudio
         nsView.onQuickGraph = onQuickGraph
+        nsView.onSetInstancePriority = onSetInstancePriority
         nsView.onArrowLinkShortcut = onArrowLinkShortcut
     }
 
@@ -1167,6 +1202,7 @@ private struct StudyModeKeyCommandHandler: NSViewRepresentable {
         var onDuplicateInstance: (() -> Void)?
         var onPlayAudio: (() -> Void)?
         var onQuickGraph: (() -> Void)?
+        var onSetInstancePriority: ((NSView) -> Void)?
         var onArrowLinkShortcut: ((LinkShortcutKey) -> Bool)?
 
         private var keyDownMonitor: Any?
@@ -1177,6 +1213,9 @@ private struct StudyModeKeyCommandHandler: NSViewRepresentable {
 
             if window == nil {
                 removeMonitors()
+                // Study left by a key or menu command with the priority list up
+                // (a click would have closed it): don't strand it over the window.
+                PriorityPopupController.shared.dismissIfPresented(anchoredTo: self)
             } else {
                 installMonitorsIfNeeded()
             }
@@ -1208,6 +1247,21 @@ private struct StudyModeKeyCommandHandler: NSViewRepresentable {
                         return event
                     }
 
+                    // The Set Instance Priority popup owns the keyboard while it
+                    // shows. This monitor sees keys before the popup's (installed
+                    // later), so it closes the popup on Escape and ⌘/ itself —
+                    // Escape would otherwise exit Study — and passes everything
+                    // else on: the popup reads the rating digits as priorities.
+                    if PriorityPopupController.shared.isPresented {
+                        let closesPopup = event.keyCode == 53
+                            || self.shortcutSettings?.binding(for: .studySetInstancePriority).matches(event) == true
+                        guard closesPopup else { return event }
+                        if !event.isARepeat {
+                            PriorityPopupController.shared.dismiss()
+                        }
+                        return nil
+                    }
+
                     // A held key auto-repeats its keyDown, and acting on the
                     // repeats machine-guns the action — a held Space alternates
                     // reveal/Good, re-rating the same query many times a second.
@@ -1220,7 +1274,7 @@ private struct StudyModeKeyCommandHandler: NSViewRepresentable {
                                 .studyRevealOrGood, .studyRatingAgain, .studyRatingHard,
                                 .studyRatingGood, .studyRatingEasy, .studyUndo,
                                 .studyEditInstance, .studyEditType, .studyDuplicateInstance,
-                                .studyPlayAudio, .studyQuickGraph,
+                                .studyPlayAudio, .studyQuickGraph, .studySetInstancePriority,
                             ]
                             if ownedActions.contains(where: { settings.binding(for: $0).matches(event) }) {
                                 return nil
@@ -1284,6 +1338,10 @@ private struct StudyModeKeyCommandHandler: NSViewRepresentable {
                     }
                     if settings.binding(for: .studyQuickGraph).matches(event) {
                         self.onQuickGraph?()
+                        return nil
+                    }
+                    if settings.binding(for: .studySetInstancePriority).matches(event) {
+                        self.onSetInstancePriority?(self)
                         return nil
                     }
 

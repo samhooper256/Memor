@@ -65,6 +65,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
     case studyDuplicateInstance
     case studyPlayAudio
     case studyQuickGraph
+    case studySetInstancePriority
 
     // Instance editor
     case editorSave
@@ -119,6 +120,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .studyDuplicateInstance: return "Duplicate Current Instance"
         case .studyPlayAudio: return "Play Audio"
         case .studyQuickGraph: return "Quick Graph"
+        case .studySetInstancePriority: return "Set Instance Priority"
         case .editorSave: return "Save"
         case .editorSubmit: return "Submit"
         case .editorWrapBold: return "Wrap Bold"
@@ -153,7 +155,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
             return .graph
         case .studyRevealOrGood, .studyRatingAgain, .studyRatingHard, .studyRatingGood,
              .studyRatingEasy, .studyUndo, .studyEditInstance, .studyEditType,
-             .studyDuplicateInstance, .studyPlayAudio, .studyQuickGraph:
+             .studyDuplicateInstance, .studyPlayAudio, .studyQuickGraph, .studySetInstancePriority:
             return .study
         case .editorSave, .editorSubmit, .editorWrapBold, .editorWrapItalic, .editorWrapEmphasis,
              .editorInsertImage, .editorCopyLink, .editorPickType, .editorOpenHyperlinkSearch,
@@ -202,6 +204,11 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         // default, which is A again) — a pre-existing quirk of the conflict resolver.
         case .studyPlayAudio: return KeyBinding(key: "A")
         case .studyQuickGraph: return KeyBinding(key: "G", modifiers: .command)
+        // The editor's priority popup, centered over the study view, for the
+        // current Object/Person instance after the reveal. Shares ⌘/ with
+        // .editorOpenPriorityMenu on purpose — window-scoped monitors that never
+        // coexist, like the ⌘S / ⌘⇧T / ⌘D cross-category duplicates.
+        case .studySetInstancePriority: return KeyBinding(key: "Slash", modifiers: .command)
         case .editorSave: return KeyBinding(key: "S", modifiers: .command)
         case .editorSubmit: return KeyBinding(key: "Return", modifiers: .command)
         case .editorWrapBold: return KeyBinding(key: "B", modifiers: .command)
