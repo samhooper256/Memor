@@ -23,6 +23,8 @@ struct InstanceEditorWindowView: View {
 
     @EnvironmentObject private var queryPreviewWindowState: QueryPreviewWindowState
     @EnvironmentObject private var shortcutSettings: ShortcutSettings
+    /// Settings › Instances: the BoundaryMap map's "Show major cities" style.
+    @ObservedObject private var editorSettings = EditorSettings.shared
 
     let appDatabase: AppDatabase
     let mode: InstanceEditorMode
@@ -1401,6 +1403,11 @@ struct InstanceEditorWindowView: View {
                             }
                         }
                     }
+                    // Settings › Instances › BoundaryMap "Show major cities in
+                    // editor": the standard map (city dots and names included)
+                    // when on; off, the label-free imagery style Study's maps use —
+                    // MapKit can't drop just the labels from the standard map.
+                    .mapStyle(editorSettings.showMajorCitiesInBoundaryMapEditor ? .standard : .imagery(elevation: .flat))
                     // .onEnd, not .continuous: per-frame writes to @Published draft
                     // properties re-render the whole editor on every pan/zoom frame,
                     // and no consumer of the region needs frame-rate updates.

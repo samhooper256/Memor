@@ -2,7 +2,9 @@
 //  SettingsWindowView.swift
 //  Memor
 //
-//  Settings window for customizing keyboard shortcuts.
+//  Settings window: a sidebar of tabs — General (storage, folder access,
+//  sounds, editor behavior, time zone, developer), Instances (per-type editor
+//  preferences) and Keyboard Shortcuts (key recorder + conflict resolution).
 //
 
 import AppKit
@@ -25,6 +27,7 @@ struct SettingsWindowView: View {
 
     private enum SettingsTab: String, CaseIterable, Identifiable {
         case general = "General"
+        case instances = "Instances"
         case keyboardShortcuts = "Keyboard Shortcuts"
 
         var id: String { rawValue }
@@ -60,6 +63,8 @@ struct SettingsWindowView: View {
                 switch selectedTab {
                 case .general:
                     generalTab
+                case .instances:
+                    instancesTab
                 case .keyboardShortcuts:
                     keyboardShortcutsTab
                 }
@@ -164,6 +169,22 @@ struct SettingsWindowView: View {
                 Toggle(isOn: $developerState.allowDeveloperModeAccess) {
                     Text("Allow Developer Mode access")
                 }
+            }
+        }
+        .listStyle(.inset)
+    }
+
+    /// Per-type editor preferences, one section per type.
+    private var instancesTab: some View {
+        List {
+            Section(header: Text("BoundaryMap").font(.headline)) {
+                Toggle(isOn: $editorSettings.showMajorCitiesInBoundaryMapEditor) {
+                    Text("Show major cities in editor")
+                }
+                Text("When off, the map in the Add Instance and Edit Instance windows for a BoundaryMap switches to the label-free satellite style Study uses, so no city points or names appear.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .listStyle(.inset)
