@@ -843,6 +843,15 @@ private struct TypeInstancesTableView: View {
             }
         }
         .focused(tableFocus)
+        // Space opens the selected instance like Return (the primaryAction
+        // below). onKeyPress fires only while the table has focus, so a space
+        // typed in the search box still inserts one; with nothing selected the
+        // key is left alone.
+        .onKeyPress(.space) {
+            guard let instanceID = selectedInstanceIDs.first else { return .ignored }
+            onOpenInstance(instanceID)
+            return .handled
+        }
         .contextMenu(forSelectionType: Int64.self) { items in
             if canDuplicate, items.count == 1, let instanceID = items.first {
                 // A Person is duplicated WITHOUT its relationships (see
