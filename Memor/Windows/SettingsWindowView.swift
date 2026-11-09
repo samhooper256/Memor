@@ -178,10 +178,10 @@ struct SettingsWindowView: View {
     private var instancesTab: some View {
         List {
             Section(header: Text("BoundaryMap").font(.headline)) {
-                Toggle(isOn: $editorSettings.showMajorCitiesInBoundaryMapEditor) {
-                    Text("Show major cities in editor")
+                Toggle(isOn: $editorSettings.useSatelliteMapInBoundaryMapEditor) {
+                    Text("Use satellite map in editor")
                 }
-                Text("When off, the map in the Add Instance and Edit Instance windows for a BoundaryMap switches to the label-free satellite style Study uses, so no city points or names appear.")
+                Text("When on, the map in the Add Instance and Edit Instance windows for a BoundaryMap uses the label-free satellite style Study uses, so no city points or names appear. Off, it is the standard map.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
