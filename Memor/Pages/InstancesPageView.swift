@@ -25,6 +25,8 @@ struct InstancesPageView: View {
     @State private var pageData: TypeInstancesPageData?
     @State private var errorMessage: String?
     @State private var selectedInstanceIDs = Set<Int64>()
+    /// The instances table's keyboard focus — set by ↓ in the search box.
+    @FocusState private var isInstancesTableFocused: Bool
     @State private var pendingDeletionInstanceIDs: [Int64] = []
     @State private var isDeletionConfirmationPresented = false
     @State private var deletionConfirmationMessage = ""
@@ -68,8 +70,14 @@ struct InstancesPageView: View {
                             // content inset, so these align with the row text.
                             Group {
                                 HStack(spacing: 8) {
-                                    SearchQueryTextField("Search instances", text: $searchQuery, focusRequest: searchFocusRequest, autocomplete: SearchAutocompleteProvider(appDatabase: appDatabase))
-                                        .searchCodeEditorStyle()
+                                    SearchQueryTextField(
+                                        "Search instances",
+                                        text: $searchQuery,
+                                        focusRequest: searchFocusRequest,
+                                        autocomplete: SearchAutocompleteProvider(appDatabase: appDatabase),
+                                        onMoveDown: { selectFirstInstanceFromSearch() }
+                                    )
+                                    .searchCodeEditorStyle()
 
                                     HelpWindowButton(windowID: "instance-search-help", tooltip: "Show search syntax help")
                                 }
@@ -93,6 +101,7 @@ struct InstancesPageView: View {
                                 canDuplicate: selectedType.map { !$0.isBuiltin || $0.isPerson } ?? false,
                                 isPersonType: selectedType?.isPerson ?? false,
                                 selectedInstanceIDs: $selectedInstanceIDs,
+                                tableFocus: $isInstancesTableFocused,
                                 onToggleQuery: { instanceID, queryTypeID, isEnabled in
                                     await setQueryEnabled(isEnabled, instanceID: instanceID, queryTypeID: queryTypeID)
                                 },
@@ -554,6 +563,16 @@ struct InstancesPageView: View {
         }
     }
 
+    /// ↓ in the search box: select the first listed instance and move keyboard
+    /// focus to the table, as a click on that row would (so ↑/↓ then move
+    /// within the table); nothing when the list is empty. The field consumes
+    /// the key either way — an open completion popup takes it first.
+    private func selectFirstInstanceFromSearch() {
+        guard let firstID = pageData?.rows.first?.id else { return }
+        selectedInstanceIDs = [firstID]
+        isInstancesTableFocused = true
+    }
+
     private func openInstanceEditor(instanceID: Int64) {
         editInstanceWindowState.requestOpen(instanceID: instanceID)
         openWindow(id: "edit-instance")
@@ -783,6 +802,8 @@ private struct TypeInstancesTableView: View {
     let canDuplicate: Bool
     let isPersonType: Bool
     @Binding var selectedInstanceIDs: Set<Int64>
+    /// The page's focus state for the table (↓ from the search box sets it).
+    var tableFocus: FocusState<Bool>.Binding
     let onToggleQuery: (Int64, Int64, Bool) async -> Void
     let onOpenInstance: (Int64) -> Void
     let onApplyQueryChange: (_ isEnabled: Bool, _ queryTypeID: Int64, _ instanceIDs: Set<Int64>) async -> Void
@@ -821,6 +842,7 @@ private struct TypeInstancesTableView: View {
                 .width(min: 80, ideal: 110)
             }
         }
+        .focused(tableFocus)
         .contextMenu(forSelectionType: Int64.self) { items in
             if canDuplicate, items.count == 1, let instanceID = items.first {
                 // A Person is duplicated WITHOUT its relationships (see
