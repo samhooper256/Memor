@@ -21,7 +21,7 @@ struct GraphFieldFilterHelpWindowView: View {
 
             HelpParagraph("Autocomplete offers your types as you type and, after the colon, that type's text fields (only text fields can hold links). Return in the box runs the search. Turning the checkbox on or off re-runs the last search at once; edits to the text apply on the next Search.")
 
-            HelpParagraph("An entry naming an unknown type or field is an error—the graph isn't drawn until it's fixed. The filter is off and empty whenever you open the tab.")
+            HelpParagraph("An entry naming an unknown type or field is an error—the graph isn't drawn until it's fixed. The filter's text and its checkbox are remembered between visits and launches.")
         }
     }
 }
