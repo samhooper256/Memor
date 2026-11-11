@@ -13,8 +13,8 @@ import SwiftUI
 
 /// Which advanced controls to show, per the edited instance's type.
 enum AdvancedSettingsKind {
-    case standard      // Object / Node — max interval
-    case pointMap      // PointMap — explicit viewport
+    case standard      // every non-map type — max interval
+    case pointMap      // PointMap — point size + explicit viewport
     case boundaryMap   // BoundaryMap — explicit viewport
 }
 

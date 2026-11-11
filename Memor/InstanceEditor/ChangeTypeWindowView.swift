@@ -431,7 +431,6 @@ struct ChangeTypeWindowView: View {
         let mappableDestFields = destFields.filter { $0.fieldType != .sex }
 
         for destField in mappableDestFields {
-            mapping[destField.id] = nil
             if let match = sourceFields.first(where: { $0.name == destField.name && !assignedSourceIDs.contains($0.id) }) {
                 mapping[destField.id] = match.id
                 assignedSourceIDs.insert(match.id)

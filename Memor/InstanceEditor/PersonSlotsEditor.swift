@@ -190,6 +190,38 @@ struct PersonSlotsEditor: View {
         )
     }
 
+    /// One partner's children as reorderable, removable rows: the partner
+    /// card's list and its mirror in the Children box.
+    private func groupedChildrenList(of entry: PersonPartnerDraftEntry) -> some View {
+        let partner = partnerBinding(id: entry.id)
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(entry.children) { child in
+                let childIndex = entry.children.firstIndex(where: { $0.id == child.id }) ?? 0
+                HStack(spacing: 8) {
+                    PersonReorderButtons(
+                        canMoveUp: childIndex > 0,
+                        canMoveDown: childIndex < entry.children.count - 1,
+                        onMoveUp: { partner.wrappedValue.children.swapAt(childIndex, childIndex - 1) },
+                        onMoveDown: { partner.wrappedValue.children.swapAt(childIndex, childIndex + 1) }
+                    )
+                    PersonChip(
+                        label: chipLabel(for: child.child),
+                        isBareName: child.child.bareName != nil,
+                        onRemove: {
+                            partner.wrappedValue.children.removeAll { $0.id == child.id }
+                        }
+                    )
+                    if let timePeriod = timePeriodLabel(for: child.child) {
+                        Text(formatFieldDisplayValue(timePeriod))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+        }
+    }
+
     private func partnerCard(_ entry: PersonPartnerDraftEntry) -> some View {
         let partner = partnerBinding(id: entry.id)
         let index = draft.personPartners.firstIndex(where: { $0.id == entry.id }) ?? 0
@@ -278,32 +310,7 @@ struct PersonSlotsEditor: View {
             }
 
             if !entry.children.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    ForEach(entry.children) { child in
-                        let childIndex = entry.children.firstIndex(where: { $0.id == child.id }) ?? 0
-                        HStack(spacing: 8) {
-                            PersonReorderButtons(
-                                canMoveUp: childIndex > 0,
-                                canMoveDown: childIndex < entry.children.count - 1,
-                                onMoveUp: { partner.wrappedValue.children.swapAt(childIndex, childIndex - 1) },
-                                onMoveDown: { partner.wrappedValue.children.swapAt(childIndex, childIndex + 1) }
-                            )
-                            PersonChip(
-                                label: chipLabel(for: child.child),
-                                isBareName: child.child.bareName != nil,
-                                onRemove: {
-                                    partner.wrappedValue.children.removeAll { $0.id == child.id }
-                                }
-                            )
-                            if let timePeriod = timePeriodLabel(for: child.child) {
-                                Text(formatFieldDisplayValue(timePeriod))
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
+                groupedChildrenList(of: entry)
             }
         }
         .padding(8)
@@ -357,36 +364,7 @@ struct PersonSlotsEditor: View {
                         Text("with \(chipLabel(for: partner.partner))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(partner.children) { child in
-                                let childIndex = partner.children.firstIndex(where: { $0.id == child.id }) ?? 0
-                                HStack(spacing: 8) {
-                                    PersonReorderButtons(
-                                        canMoveUp: childIndex > 0,
-                                        canMoveDown: childIndex < partner.children.count - 1,
-                                        onMoveUp: {
-                                            partnerBinding(id: partner.id).wrappedValue.children.swapAt(childIndex, childIndex - 1)
-                                        },
-                                        onMoveDown: {
-                                            partnerBinding(id: partner.id).wrappedValue.children.swapAt(childIndex, childIndex + 1)
-                                        }
-                                    )
-                                    PersonChip(
-                                        label: chipLabel(for: child.child),
-                                        isBareName: child.child.bareName != nil,
-                                        onRemove: {
-                                            partnerBinding(id: partner.id).wrappedValue.children.removeAll { $0.id == child.id }
-                                        }
-                                    )
-                                    if let timePeriod = timePeriodLabel(for: child.child) {
-                                        Text(formatFieldDisplayValue(timePeriod))
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                            }
-                        }
+                        groupedChildrenList(of: partner)
                     }
                 }
             }

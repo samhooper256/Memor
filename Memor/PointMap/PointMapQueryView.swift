@@ -125,7 +125,6 @@ struct MapPointMarker: View {
     let name: String
     let size: CGFloat
     let isHighlighted: Bool
-    let showTooltipOnHover: Bool
     /// A steady magenta ring just outside the marker — the editor's mark for
     /// a point highlighted in its Points list — in the Study locator pulse's
     /// magenta (`locatorRingColor`). Drawn past the frame; the hit area stays
@@ -165,7 +164,7 @@ struct MapPointMarker: View {
                 onHoverChange(hovering)
             }
             .overlay(alignment: .bottom) {
-                if showTooltipOnHover && isHovered && !name.isEmpty {
+                if isHovered && !name.isEmpty {
                     Text(attributedPointName(name))
                         .font(.caption)
                         .foregroundStyle(.white)
@@ -206,7 +205,8 @@ struct PointMapQueryView: View {
     // Locator-pulse request: Study mode hands over a fresh id every time it
     // ADVANCES to a PointMap query (never on ⌘Z, which restores an already-seen
     // query), and each new id plays the magenta locator rings once around the
-    // query point. nil = no pulse (Query Preview, previews, reverse queries).
+    // query point when showsLocatorPulse allows it (forward queries; a reverse
+    // query gets an id but never pulses). nil = no pulse (Query Preview).
     var locatorPulseID: UUID?
     var onAnswerSelected: () -> Void
 

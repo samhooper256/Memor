@@ -202,9 +202,9 @@ struct PersonQueryChecklist: View {
                     .help("Enabled, but this query currently has an empty answer.")
             }
 
-            // Edit mode previews every kind from the saved rows; Add mode
-            // previews only the office-based kinds, rendered from the draft's
-            // uncommitted holdings + field values.
+            // Edit mode offers a preview for every kind; Add mode only for the
+            // office-based kinds. Either way it renders from the draft
+            // (fetchPersonDraftPreview), never from the saved rows.
             if mode == .edit || row.kind == .office || row.kind == .allOffices {
                 Button {
                     onPreview(row.kind, row.partnerEntryID, row.officeEntryID)

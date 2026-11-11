@@ -2,9 +2,9 @@
 //  BoundaryPicker.swift
 //  Memor
 //
-//  Popover for picking which country / uploaded place boundaries are
-//  attached to a PointMap instance, plus the shared upload-file helper
-//  that wraps SwiftUI's .fileImporter.
+//  Popover for picking which boundaries are shown on a PointMap instance or
+//  attached to a BoundaryMap instance, the selected-boundaries chip strip,
+//  and the shared upload helper that handles a .fileImporter result.
 //
 
 import AppKit

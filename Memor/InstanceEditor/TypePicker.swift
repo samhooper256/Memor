@@ -98,19 +98,12 @@ final class TypePickerPopupState: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
-    @discardableResult
-    func moveSelectionUp() -> Bool {
+    func moveSelectionUp() {
         let filtered = filteredTypes
-        guard !filtered.isEmpty else { return true }
         guard let highlightedTypeID,
-              let currentIndex = filtered.firstIndex(where: { $0.id == highlightedTypeID }) else {
-            return true
-        }
-        if currentIndex == 0 {
-            return true
-        }
+              let currentIndex = filtered.firstIndex(where: { $0.id == highlightedTypeID }),
+              currentIndex > 0 else { return }
         self.highlightedTypeID = filtered[currentIndex - 1].id
-        return false
     }
 
     func chooseHighlightedResult() {
@@ -135,7 +128,6 @@ struct TypePickerPopupView: View {
             HyperlinkSearchTextField(
                 text: $state.searchQuery,
                 focusRequest: state.searchFieldFocusRequest,
-                canMoveDownToResults: { !state.filteredTypes.isEmpty },
                 onMoveDown: state.moveSelectionDown,
                 onMoveUp: state.moveSelectionUp,
                 onSubmit: state.chooseHighlightedResult,

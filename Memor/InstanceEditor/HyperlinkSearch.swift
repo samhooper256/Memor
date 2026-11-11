@@ -263,14 +263,6 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
         }
     }
 
-    var currentResultsIsEmpty: Bool {
-        switch mode {
-        case .instances: return instanceResults.isEmpty
-        case .queries: return queryResults.isEmpty
-        case .pointsAndBoundaries: return mapElementResults.isEmpty
-        }
-    }
-
     // The query actually run: the active pre-filter AND-ed with the user's input. Each side
     // is wrapped in parens so a pre-filter (or input) containing a top-level OR doesn't
     // mis-associate against the other side (space = AND, OR is explicit in the grammar).
@@ -413,10 +405,7 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
         return "\(totalResultCount) result" + (totalResultCount == 1 ? "" : "s")
     }
 
-    func focusSearchField(clearHighlight: Bool) {
-        if clearHighlight {
-            highlightedID = nil
-        }
+    func focusSearchField() {
         isSearchFieldFocused = true
         searchFieldFocusRequest = UUID()
     }
@@ -443,18 +432,16 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
         }
     }
 
-    @discardableResult
-    func moveSelectionUp() -> Bool {
+    func moveSelectionUp() {
         let ids = currentResultIDs
-        guard !ids.isEmpty else { return true }
+        guard !ids.isEmpty else { return }
         if let highlightedID,
            let currentIndex = ids.firstIndex(of: highlightedID),
            currentIndex > 0 {
             self.highlightedID = ids[currentIndex - 1]
-            return false
+        } else {
+            self.highlightedID = ids.last
         }
-        self.highlightedID = ids.last
-        return false
     }
 
     func chooseHighlightedResult() {
@@ -464,22 +451,16 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
             if let instanceID = Int64(highlightedID) {
                 select(instanceID: instanceID)
             }
-        case .queries:
-            // Query ids are "instanceID:queryTypeID:f|r"; ignore the direction —
-            // a point/boundary query links to its point/boundary.
+        case .queries, .pointsAndBoundaries:
+            // Query ids are "instanceID:queryTypeID:f|r" and map-element ids
+            // "instanceID:elementID:kind"; either way the link is the first
+            // two parts (a point/boundary query links to its point/boundary,
+            // whatever the direction).
             let parts = highlightedID.split(separator: ":")
             guard parts.count >= 2,
                   let instanceID = Int64(parts[0]),
-                  let queryTypeID = Int64(parts[1]) else { return }
-            select(instanceID: instanceID, queryTypeID: queryTypeID)
-        case .pointsAndBoundaries:
-            // Map-element ids are "instanceID:elementID:kind"; link to the
-            // point/boundary (elementID).
-            let parts = highlightedID.split(separator: ":")
-            guard parts.count >= 2,
-                  let instanceID = Int64(parts[0]),
-                  let elementID = Int64(parts[1]) else { return }
-            select(instanceID: instanceID, queryTypeID: elementID)
+                  let targetID = Int64(parts[1]) else { return }
+            select(instanceID: instanceID, queryTypeID: targetID)
         }
     }
 
@@ -512,12 +493,12 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
     func returnToLinkPage() {
         page = .link
         performSearch()
-        focusSearchField(clearHighlight: false)
+        focusSearchField()
     }
 
+    // (preFilterRowIDs is never empty: it always holds "none" and "add".)
     func moveSelectionDownPreFilters() {
         let ids = preFilterRowIDs()
-        guard !ids.isEmpty else { return }
         if let preFilterHighlightedID, let currentIndex = ids.firstIndex(of: preFilterHighlightedID) {
             let nextIndex = currentIndex + 1
             self.preFilterHighlightedID = nextIndex < ids.count ? ids[nextIndex] : ids.first
@@ -528,7 +509,6 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
 
     func moveSelectionUpPreFilters() {
         let ids = preFilterRowIDs()
-        guard !ids.isEmpty else { return }
         if let preFilterHighlightedID,
            let currentIndex = ids.firstIndex(of: preFilterHighlightedID),
            currentIndex > 0 {
@@ -613,7 +593,7 @@ struct HyperlinkSearchPopupView: View {
         }
         .onAppear {
             state.performSearch()
-            state.focusSearchField(clearHighlight: false)
+            state.focusSearchField()
         }
         .onChange(of: state.searchQuery) { _, _ in
             state.performSearch(resetHighlight: true)
@@ -625,7 +605,6 @@ struct HyperlinkSearchPopupView: View {
             HyperlinkSearchTextField(
                 text: $state.searchQuery,
                 focusRequest: state.searchFieldFocusRequest,
-                canMoveDownToResults: { !state.currentResultsIsEmpty },
                 onMoveDown: state.moveSelectionDown,
                 onMoveUp: state.moveSelectionUp,
                 onSubmit: state.chooseHighlightedResult,
@@ -694,67 +673,31 @@ struct HyperlinkSearchPopupView: View {
                         switch state.mode {
                         case .instances:
                             ForEach(state.instanceResults) { row in
-                                let isHighlighted = state.highlightedID == String(row.id)
-                                Button {
+                                // The type in blue, like Queries mode's query type in magenta.
+                                resultRow(
+                                    id: String(row.id), displayValue: row.result.displayValue,
+                                    detail: row.typeName, detailColor: .blue
+                                ) {
                                     state.select(instanceID: row.id)
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Text(formatFieldDisplayValue(row.result.displayValue))
-                                            .foregroundStyle(isHighlighted ? Color.white : Color.primary)
-                                        // The type, like Queries mode's query type in magenta.
-                                        Text(row.typeName)
-                                            .foregroundStyle(isHighlighted ? Color.white : Color.blue)
-                                        Spacer(minLength: 0)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 1)
-                                    .background(isHighlighted ? Color.accentColor.opacity(0.75) : Color.clear)
                                 }
-                                .buttonStyle(.plain)
-                                .id(String(row.id))
                             }
                         case .queries:
                             ForEach(state.queryResults, id: \.id) { result in
-                                let isHighlighted = state.highlightedID == result.id
-                                Button {
+                                resultRow(
+                                    id: result.id, displayValue: result.displayValue,
+                                    detail: result.queryTypeName, detailColor: Color(nsColor: .magenta)
+                                ) {
                                     state.select(instanceID: result.instanceID, queryTypeID: result.queryTypeID)
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Text(formatFieldDisplayValue(result.displayValue))
-                                            .foregroundStyle(isHighlighted ? Color.white : Color.primary)
-                                        Text(result.queryTypeName)
-                                            .foregroundStyle(isHighlighted ? Color.white : Color(nsColor: .magenta))
-                                        Spacer(minLength: 0)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 1)
-                                    .background(isHighlighted ? Color.accentColor.opacity(0.75) : Color.clear)
                                 }
-                                .buttonStyle(.plain)
-                                .id(result.id)
                             }
                         case .pointsAndBoundaries:
                             ForEach(state.mapElementResults, id: \.id) { result in
-                                let isHighlighted = state.highlightedID == result.id
-                                Button {
+                                resultRow(
+                                    id: result.id, displayValue: result.displayValue,
+                                    detail: result.elementName, detailColor: .yellow
+                                ) {
                                     state.select(instanceID: result.instanceID, queryTypeID: result.elementID)
-                                } label: {
-                                    HStack(spacing: 8) {
-                                        Text(formatFieldDisplayValue(result.displayValue))
-                                            .foregroundStyle(isHighlighted ? Color.white : Color.primary)
-                                        Text(result.elementName)
-                                            .foregroundStyle(isHighlighted ? Color.white : Color.yellow)
-                                        Spacer(minLength: 0)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 1)
-                                    .background(isHighlighted ? Color.accentColor.opacity(0.75) : Color.clear)
                                 }
-                                .buttonStyle(.plain)
-                                .id(result.id)
                             }
                         }
                     }
@@ -773,14 +716,41 @@ struct HyperlinkSearchPopupView: View {
         }
     }
 
+    /// One Link-page result: the display value, then `detail` (type / query
+    /// type / element name) in the mode's color. `id` is the highlight key
+    /// and the row's scroll target.
+    private func resultRow(
+        id: String,
+        displayValue: String,
+        detail: String,
+        detailColor: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHighlighted = state.highlightedID == id
+        return Button(action: action) {
+            HStack(spacing: 8) {
+                Text(formatFieldDisplayValue(displayValue))
+                    .foregroundStyle(isHighlighted ? Color.white : Color.primary)
+                Text(detail)
+                    .foregroundStyle(isHighlighted ? Color.white : detailColor)
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 1)
+            .background(isHighlighted ? Color.accentColor.opacity(0.75) : Color.clear)
+        }
+        .buttonStyle(.plain)
+        .id(id)
+    }
+
     private var preFiltersPage: some View {
         VStack(spacing: 0) {
             HyperlinkSearchTextField(
                 text: $state.preFilterSearchQuery,
                 focusRequest: state.preFilterFocusRequest,
-                canMoveDownToResults: { true },
                 onMoveDown: state.moveSelectionDownPreFilters,
-                onMoveUp: { state.moveSelectionUpPreFilters(); return false },
+                onMoveUp: state.moveSelectionUpPreFilters,
                 onSubmit: state.chooseHighlightedPreFilter,
                 onToggleMode: {},
                 onSwitchToPreFilters: nil,
@@ -870,9 +840,8 @@ struct HyperlinkSearchPopupView: View {
 struct HyperlinkSearchTextField: NSViewRepresentable {
     @Binding var text: String
     let focusRequest: UUID
-    let canMoveDownToResults: () -> Bool
     let onMoveDown: () -> Void
-    let onMoveUp: () -> Bool
+    let onMoveUp: () -> Void
     let onSubmit: () -> Void
     let onToggleMode: () -> Void
     // ⌘P switches to the Pre-Filters page (Link-page field only); Delete on an empty field
@@ -885,7 +854,6 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator {
         Coordinator(
             text: $text,
-            canMoveDownToResults: canMoveDownToResults,
             onMoveDown: onMoveDown,
             onMoveUp: onMoveUp,
             onSubmit: onSubmit,
@@ -929,9 +897,8 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextFieldDelegate, NSControlTextEditingDelegate {
         @Binding private var text: String
-        let canMoveDownToResults: () -> Bool
         let onMoveDown: () -> Void
-        let onMoveUp: () -> Bool
+        let onMoveUp: () -> Void
         let onSubmit: () -> Void
         let onToggleMode: () -> Void
         let onDeleteHighlighted: (() -> Bool)?
@@ -940,15 +907,13 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
 
         init(
             text: Binding<String>,
-            canMoveDownToResults: @escaping () -> Bool,
             onMoveDown: @escaping () -> Void,
-            onMoveUp: @escaping () -> Bool,
+            onMoveUp: @escaping () -> Void,
             onSubmit: @escaping () -> Void,
             onToggleMode: @escaping () -> Void,
             onDeleteHighlighted: (() -> Bool)?
         ) {
             _text = text
-            self.canMoveDownToResults = canMoveDownToResults
             self.onMoveDown = onMoveDown
             self.onMoveUp = onMoveUp
             self.onSubmit = onSubmit
@@ -970,15 +935,13 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
         }
 
         func handleCommand(_ selector: Selector) -> Bool {
+            // Each handler does nothing on an empty list.
             if selector == #selector(NSResponder.moveDown(_:)) {
-                guard canMoveDownToResults() else {
-                    return true
-                }
                 onMoveDown()
                 return true
             }
             if selector == #selector(NSResponder.moveUp(_:)) {
-                _ = onMoveUp()
+                onMoveUp()
                 return true
             }
             if selector == #selector(NSResponder.insertBacktab(_:)) {
@@ -1027,7 +990,7 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
 final class HyperlinkSearchField: NSTextField {
     var commandHandler: ((Selector) -> Bool)?
     var onMoveDown: (() -> Void)?
-    var onMoveUp: (() -> Bool)?
+    var onMoveUp: (() -> Void)?
     var onSubmit: (() -> Void)?
     var onSwitchToPreFilters: (() -> Void)?
     var onManualFocus: (() -> Void)?
@@ -1082,7 +1045,7 @@ final class HyperlinkSearchField: NSTextField {
         case 125:
             onMoveDown?()
         case 126:
-            _ = onMoveUp?()
+            onMoveUp?()
         case 36, 76:
             onSubmit?()
         default:

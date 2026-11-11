@@ -2,8 +2,9 @@
 //  PointMapInstanceEditor.swift
 //  Memor
 //
-//  PointMap-specific models, editor popup, move-points picker, map right-click
-//  menu, and entry row used by the instance editor.
+//  PointMap-specific models, the Add/Edit Point popup, the map right-click
+//  menu and double-click catcher, and the entry row used by the instance
+//  editor.
 //
 
 import AppKit

@@ -509,7 +509,6 @@ struct InstanceEditorWindowView: View {
                                     // with the locator ring, as Study's pulse marks the
                                     // query point.
                                     isHighlighted: pointMapListSelection.contains(entry.ref),
-                                    showTooltipOnHover: true,
                                     showsLocatorRing: pointMapListSelection.contains(entry.ref)
                                 ) { hovering in
                                     if hovering {
