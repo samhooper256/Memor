@@ -357,10 +357,7 @@ struct InstanceEditorWindowView: View {
     }
 
     private var selectedTypeName: String {
-        if draft.selectedTypeID != nil, let type = types.first(where: { $0.id == draft.selectedTypeID }) {
-            return type.name
-        }
-        return "No Type Selected"
+        selectedType?.name ?? "No Type Selected"
     }
 
     private var typePicker: some View {
@@ -503,7 +500,7 @@ struct InstanceEditorWindowView: View {
             MapReader { proxy in
                 ZStack {
                     Map(position: $draft.pointMapCameraPosition, selection: $pointMapMapSelection) {
-                        ForEach(pointMapDisplayPoints, id: \.id) { entry in
+                        ForEach(pointMapDisplayEntries, id: \.id) { entry in
                             Annotation("", coordinate: CLLocationCoordinate2D(latitude: entry.latitude, longitude: entry.longitude)) {
                                 MapPointMarker(
                                     name: entry.name,
@@ -701,8 +698,6 @@ struct InstanceEditorWindowView: View {
         let name: String
         let latitude: Double
         let longitude: Double
-        let forwardEnabled: Bool
-        let reverseEnabled: Bool
         var id: String { ref.id }
     }
 
@@ -714,9 +709,7 @@ struct InstanceEditorWindowView: View {
                 ref: .existing(point.id),
                 name: point.name,
                 latitude: point.latitude,
-                longitude: point.longitude,
-                forwardEnabled: point.forwardEnabled,
-                reverseEnabled: point.reverseEnabled
+                longitude: point.longitude
             ))
         }
         for entry in draft.pointMapNewPoints {
@@ -724,9 +717,7 @@ struct InstanceEditorWindowView: View {
                 ref: .new(entry.localID),
                 name: entry.name,
                 latitude: entry.latitude,
-                longitude: entry.longitude,
-                forwardEnabled: entry.forwardEnabled,
-                reverseEnabled: entry.reverseEnabled
+                longitude: entry.longitude
             ))
         }
         switch draft.pointMapSortMode {
@@ -737,10 +728,6 @@ struct InstanceEditorWindowView: View {
                 lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             }
         }
-    }
-
-    private var pointMapDisplayPoints: [PointMapDisplayEntry] {
-        pointMapDisplayEntries
     }
 
     private func pointMapSyncExplicitFieldsFromRegion() {
@@ -824,19 +811,9 @@ struct InstanceEditorWindowView: View {
         refreshBoundaryGeometries()
     }
 
+    /// Reloads the overlay geometry for the boundaries checked in the picker
+    /// (the draft's selection, in Add and Edit mode alike).
     private func refreshBoundaryGeometries() {
-        guard let instanceID = draft.loadedInstanceID else {
-            // In Add mode we haven't persisted yet; load geometries ad-hoc.
-            loadBoundaryGeometriesForSelected()
-            return
-        }
-        // If selection matches what's in DB, we can just re-fetch by instance.
-        // Otherwise fall back to selected-ids loading.
-        loadBoundaryGeometriesForSelected()
-        _ = instanceID
-    }
-
-    private func loadBoundaryGeometriesForSelected() {
         let ids = draft.boundaryPickerState.selectedIDs
         guard !ids.isEmpty else {
             draft.pointMapBoundaryGeometries = []
@@ -877,20 +854,6 @@ struct InstanceEditorWindowView: View {
         NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
     }
 
-    /// Item-based popover presentation scoped to ONE list row: the modifier
-    /// sits on every row, so a shared target would open the popover from all
-    /// of them. A row sees the target only when it is that row's ref.
-    private func boundaryMapRenameItem(for ref: BoundaryMapEntryRef) -> Binding<BoundaryMapEntryRef?> {
-        Binding(
-            get: { boundaryMapRenameTarget == ref ? ref : nil },
-            set: { newValue in
-                if newValue == nil, boundaryMapRenameTarget == ref {
-                    boundaryMapRenameTarget = nil
-                }
-            }
-        )
-    }
-
     /// RenamePopover commit: returns an error to show in place, or nil once
     /// the rename is saved. Like the color, a boundary's name belongs to the
     /// boundary itself (not this draft), so it is written to the DB at once
@@ -927,7 +890,7 @@ struct InstanceEditorWindowView: View {
 
     private func mapContextMenuActions(at localPoint: CGPoint, proxy: MapProxy) -> [MapMenuAction] {
         let hitRadius: CGFloat = 12
-        for entry in pointMapDisplayPoints {
+        for entry in pointMapDisplayEntries {
             let entryCoord = CLLocationCoordinate2D(latitude: entry.latitude, longitude: entry.longitude)
             guard let entryLocal = proxy.convert(entryCoord, to: .local) else { continue }
             let dx = entryLocal.x - localPoint.x
@@ -970,7 +933,7 @@ struct InstanceEditorWindowView: View {
     // catcher can swallow the event and prevent the map's double-click zoom).
     private func pointMapDoubleClickEdit(at localPoint: CGPoint, proxy: MapProxy) -> Bool {
         let hitRadius: CGFloat = 12
-        for entry in pointMapDisplayPoints {
+        for entry in pointMapDisplayEntries {
             let entryCoord = CLLocationCoordinate2D(latitude: entry.latitude, longitude: entry.longitude)
             guard let entryLocal = proxy.convert(entryCoord, to: .local) else { continue }
             let dx = entryLocal.x - localPoint.x
@@ -1233,10 +1196,6 @@ struct InstanceEditorWindowView: View {
         }
     }
 
-    // Reset the due dates for one query direction across all selected saved points
-    // (Edit mode only — new points have no persisted queries yet). Writes straight to
-    // the DB and reports how many queries were actually reset via a green toast.
-    @MainActor
     // Resets both directions' SRS state for a single point (the map right-click
     // "Reset all queries" item).
     private func resetAllPointMapEntryQueries(_ ref: PointMapEntryRef) {
@@ -1251,6 +1210,9 @@ struct InstanceEditorWindowView: View {
         }
     }
 
+    // Reset the due dates for one query direction across all selected saved points
+    // (Edit mode only — new points have no persisted queries yet). Writes straight to
+    // the DB and reports how many queries were actually reset via a green toast.
     private func resetPointMapEntriesDueDates(_ refs: Set<PointMapEntryRef>, isReverse: Bool) {
         let pointIDs = refs.compactMap { ref -> Int64? in
             if case .existing(let id) = ref { return id }
@@ -1477,7 +1439,7 @@ struct InstanceEditorWindowView: View {
                                 reversePriority: boundaryMapPriorityBinding(for: entry.ref, isReverse: true)
                             )
                             .tag(entry.ref)
-                            .popover(item: boundaryMapRenameItem(for: entry.ref), arrowEdge: .bottom) { _ in
+                            .popover(item: scopedPopoverItem($boundaryMapRenameTarget, to: entry.ref), arrowEdge: .bottom) { _ in
                                 RenamePopover(
                                     title: "Rename Boundary",
                                     placeholder: "Boundary Name",
@@ -1597,8 +1559,6 @@ struct InstanceEditorWindowView: View {
         let ref: BoundaryMapEntryRef
         let boundaryID: Int64
         let name: String
-        let forwardEnabled: Bool
-        let reverseEnabled: Bool
         var id: String { ref.id }
     }
 
@@ -1608,18 +1568,14 @@ struct InstanceEditorWindowView: View {
             entries.append(BoundaryMapDisplayEntry(
                 ref: .existing(attached.id),
                 boundaryID: attached.boundaryID,
-                name: attached.name,
-                forwardEnabled: attached.forwardEnabled,
-                reverseEnabled: attached.reverseEnabled
+                name: attached.name
             ))
         }
         for draft in draft.boundaryMapNewAttachments {
             entries.append(BoundaryMapDisplayEntry(
                 ref: .new(draft.localID),
                 boundaryID: draft.boundaryID,
-                name: draft.name,
-                forwardEnabled: draft.forwardEnabled,
-                reverseEnabled: draft.reverseEnabled
+                name: draft.name
             ))
         }
         switch draft.boundaryMapSortMode {
@@ -1753,7 +1709,8 @@ struct InstanceEditorWindowView: View {
         let added = new.subtracting(old)
         let removed = old.subtracting(new)
 
-        // Existing-attachment boundary IDs (excluding any already staged for deletion)
+        // boundaryID → attachment id for EVERY existing attachment, staged
+        // deletions included (re-checking one below un-stages it).
         let existingIDs: [Int64: Int64] = draft.boundaryMapExistingAttachments.reduce(into: [:]) { acc, attached in
             acc[attached.boundaryID] = attached.id
         }
@@ -3243,11 +3200,9 @@ struct InstanceEditorWindowView: View {
     /// shortcut shares the default ⌘P.
     private func previewTopmostCheckedQueryType() -> Bool {
         guard !isPointMapSelected, !isBoundaryMapSelected else { return false }
-        let displayedQueryTypes = draft.queryTypes.sorted { $0.id < $1.id }
-        guard let topmost = displayedQueryTypes.first(where: { draft.selectedQueryTypeIDs.contains($0.id) }) else {
-            return true
+        if let topmost = displayedQueryTypes.first(where: { draft.selectedQueryTypeIDs.contains($0.id) }) {
+            openPreview(queryTypeID: topmost.id)
         }
-        openPreview(queryTypeID: topmost.id)
         return true
     }
 

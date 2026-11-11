@@ -31,9 +31,7 @@ final class AddInstanceWindowState: ObservableObject {
 
     func ensureAtLeastOneTab() {
         if drafts.isEmpty {
-            let draft = InstanceEditorDraft(initialTypeID: lastUsedTypeID)
-            drafts.append(draft)
-            selectedDraftID = draft.id
+            newTab()
         } else if selectedDraft == nil {
             selectedDraftID = drafts.first?.id
         }
