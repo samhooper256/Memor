@@ -2,7 +2,8 @@
 //  AppDatabase+Schema.swift
 //  Memor
 //
-//  One-shot schema creation. Extracted from AppDatabase.swift for readability.
+//  Schema creation, run on every launch: idempotent CREATE … IF NOT EXISTS
+//  statements, seeds, and shape-guarded one-off repairs of older databases.
 //
 
 import Foundation
@@ -639,12 +640,13 @@ extension AppDatabase {
                 """)
 
             // Built-in Person queries (Mother/Father/Parents/Adoptive Mother/
-            // Adoptive Father/Children/Children with {partner}/Full Siblings/
-            // Office: {office}/All Offices). A row's existence == that query
-            // being enabled for that instance (mirrors pointmap_query).
+            // Adoptive Father/Partners/Children/Children with {partner}/Full
+            // Siblings/Office: {office}/All Offices). A row's existence == that
+            // query being enabled for that instance (mirrors pointmap_query).
             // partnership_id is non-NULL exactly for kind = 'children_with';
             // office_id is non-NULL exactly for kind = 'office' (one row per
-            // holding). The kind set is a closed Swift enum (PersonQueryKind) —
+            // DISTINCT held office, however many stints). The kind set is a
+            // closed Swift enum (PersonQueryKind) —
             // no CHECK constraint, since SQLite CHECKs can't be altered later.
             // Must be created after person_partnership and office (FK targets).
             try db.execute(sql: """

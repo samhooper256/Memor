@@ -113,7 +113,7 @@ struct TypeDetailPageView: View {
     }
 
     /// The query-types toolbar + editor show whenever there's something to edit:
-    /// any user query type, or (on Person) always, thanks to "Built-in Queries".
+    /// any user query type, or (on Person) always, thanks to the built-in entries.
     private var showsQueryTypesSection: Bool {
         type.isPerson || !displayedQueryTypes.isEmpty
     }

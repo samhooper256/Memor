@@ -51,7 +51,7 @@ extension AppDatabase {
             let trimmed = (query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 whereClause = "WHERE o.name LIKE ? ESCAPE '\\'"
-                arguments.append("%\(Self.escapedForLike(trimmed))%".databaseValue)
+                arguments.append("%\(Self.escapeSQLiteLikePattern(trimmed))%".databaseValue)
             }
             let rows = try Row.fetchAll(
                 db,
@@ -147,12 +147,7 @@ extension AppDatabase {
             if db.changesCount == 0 {
                 throw DatabaseError(message: "Office not found.")
             }
-            let resetFlag = try String.fetchOne(
-                db,
-                sql: "SELECT value FROM globals WHERE name = ?",
-                arguments: [PERSON_RESET_QUERIES_GLOBAL_KEY]
-            ) == "1"
-            guard resetFlag, !holderIDs.isEmpty else { return 0 }
+            guard try Self.personResetsQueriesOnConnectionChange(db: db), !holderIDs.isEmpty else { return 0 }
             let changes = Set(holderIDs.map {
                 PersonRelationChange(instanceID: $0, kind: .allOffices)
             })
@@ -168,7 +163,7 @@ extension AppDatabase {
             var arguments: [DatabaseValue] = []
             if !trimmed.isEmpty {
                 whereClause = "WHERE name LIKE ? ESCAPE '\\'"
-                arguments.append("%\(Self.escapedForLike(trimmed))%".databaseValue)
+                arguments.append("%\(Self.escapeSQLiteLikePattern(trimmed))%".databaseValue)
             }
             let rows = try Row.fetchAll(
                 db,
@@ -205,13 +200,6 @@ extension AppDatabase {
             throw DatabaseError(message: "An office named \u{201C}\(trimmed)\u{201D} already exists.")
         }
         return trimmed
-    }
-
-    private nonisolated static func escapedForLike(_ text: String) -> String {
-        text
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_")
     }
 
     // MARK: - Holdings + succession (db-level reads)

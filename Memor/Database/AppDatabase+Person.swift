@@ -624,7 +624,6 @@ extension AppDatabase {
 
             // Partner-identity replacements + grouped-children membership diffs.
             struct GroupedChildrenDiff {
-                let partnershipRow: PartnershipRow?   // nil for new partnerships
                 let draft: PersonPartnerDraft
                 let added: [PersonRef]
                 let removed: [PersonRef]
@@ -642,7 +641,7 @@ extension AppDatabase {
                     let removed = Self.multisetSubtract(currentChildren, draftChildren)
                     let orderChanged = currentChildren != draftChildren
                     groupedDiffs.append(GroupedChildrenDiff(
-                        partnershipRow: row, draft: draft,
+                        draft: draft,
                         added: added, removed: removed, orderChanged: orderChanged
                     ))
 
@@ -657,7 +656,7 @@ extension AppDatabase {
                             let newPartnerSex = try Self.fetchPersonSex(
                                 db: db, personTypeID: personTypeID, instanceID: newPartnerID
                             )
-                            if let vacatedRoleSex, newPartnerSex != vacatedRoleSex {
+                            if newPartnerSex != vacatedRoleSex {
                                 let role: PersonParentRole = vacatedRoleSex == "Female" ? .mother : .father
                                 conflicts.append(PersonSaveConflict(
                                     instanceID: newPartnerID,
@@ -670,7 +669,7 @@ extension AppDatabase {
                 } else {
                     let draftChildren = draft.children.map(\.child)
                     groupedDiffs.append(GroupedChildrenDiff(
-                        partnershipRow: nil, draft: draft,
+                        draft: draft,
                         added: draftChildren, removed: [], orderChanged: !draftChildren.isEmpty
                     ))
                 }
@@ -746,7 +745,6 @@ extension AppDatabase {
             // THIS save under newSex — "flipping" those corrupts them (or trips
             // UNIQUE(child_id, role) when the child's other slot is occupied).
             let sexFlipped = instanceID != nil && oldSex != newSex
-            var flipRows: [(rowID: Int64, childID: Int64, role: PersonParentRole)] = []
             if sexFlipped {
                 let rows = try Row.fetchAll(
                     db,
@@ -755,10 +753,7 @@ extension AppDatabase {
                 )
                 for row in rows {
                     guard let role = PersonParentRole(rawValue: row["role"]) else { continue }
-                    flipRows.append((row["id"], row["child_id"], role))
-                }
-
-                for (_, childID, role) in flipRows {
+                    let childID: Int64 = row["child_id"]
                     let flipped = Self.flippedRole(role)
                     let childSlots = try Self.fetchParentSlots(db: db, childID: childID)
                     guard let occupant = childSlots[flipped] else { continue }
@@ -1443,12 +1438,7 @@ extension AppDatabase {
             try Self.reconcileChildGroupings(db: db, changes: &changes)
 
             // 7. Reset affected queries when the per-type option is on.
-            let resetFlag = try String.fetchOne(
-                db,
-                sql: "SELECT value FROM globals WHERE name = ?",
-                arguments: [PERSON_RESET_QUERIES_GLOBAL_KEY]
-            ) == "1"
-            let resetCount = resetFlag
+            let resetCount = try Self.personResetsQueriesOnConnectionChange(db: db)
                 ? try Self.resetPersonQueriesForRelationshipChanges(db: db, changes: changes)
                 : 0
 
@@ -1618,14 +1608,14 @@ extension AppDatabase {
         }
     }
 
-    /// The sex of the role a partner occupies, for role-vacancy checks. nil for
-    /// bare partners with no children context (role inferred at grouping time).
+    /// The sex of the role a partner occupies, for role-vacancy checks. A bare
+    /// partner takes the role opposite `mySex`.
     private nonisolated static func partnerRoleSex(
         db: Database,
         personTypeID: Int64,
         mySex: String,
         partner: PersonRef
-    ) throws -> String? {
+    ) throws -> String {
         switch partner {
         case .instance(let id):
             return try fetchPersonSex(db: db, personTypeID: personTypeID, instanceID: id)
@@ -1753,14 +1743,14 @@ extension AppDatabase {
                     """,
                 arguments: [partnershipID, childID, orderIndex]
             )
+            // Never empty: a partnership was found, so at least one parent is
+            // an instance (the bare/bare case has none and was skipped above).
             let instanceParentIDs = [mother.instanceID, father.instanceID].compactMap { $0 }
-            if !instanceParentIDs.isEmpty {
-                let idList = instanceParentIDs.map(String.init).joined(separator: ", ")
-                try db.execute(
-                    sql: "DELETE FROM person_direct_child WHERE child_id = ? AND parent_id IN (\(idList))",
-                    arguments: [childID]
-                )
-            }
+            let idList = instanceParentIDs.map(String.init).joined(separator: ", ")
+            try db.execute(
+                sql: "DELETE FROM person_direct_child WHERE child_id = ? AND parent_id IN (\(idList))",
+                arguments: [childID]
+            )
             // Both parents' Children answers change (the child moves between
             // sections/order) and the partnership's Children with gains a
             // line. Full Siblings answers are driven by the parent SLOTS,
@@ -2251,11 +2241,7 @@ extension AppDatabase {
             }
             if !trimmed.isEmpty {
                 conditions.append("\(displayColumn) LIKE ? ESCAPE '\\'")
-                let escaped = trimmed
-                    .replacingOccurrences(of: "\\", with: "\\\\")
-                    .replacingOccurrences(of: "%", with: "\\%")
-                    .replacingOccurrences(of: "_", with: "\\_")
-                arguments.append("%\(escaped)%".databaseValue)
+                arguments.append("%\(Self.escapeSQLiteLikePattern(trimmed))%".databaseValue)
             }
             if let requiredSex {
                 conditions.append("COALESCE(\"field\(sexIndex)\", 'Male') = ?")
@@ -2307,22 +2293,17 @@ extension AppDatabase {
     // MARK: - Reset-on-connection-change
 
     func fetchPersonResetQueriesOnConnectionChange() throws -> Bool {
-        try dbQueue.read { db in
-            try String.fetchOne(
-                db,
-                sql: "SELECT value FROM globals WHERE name = ?",
-                arguments: [PERSON_RESET_QUERIES_GLOBAL_KEY]
-            ) == "1"
-        }
+        try dbQueue.read { db in try Self.personResetsQueriesOnConnectionChange(db: db) }
     }
 
     func setPersonResetQueriesOnConnectionChange(_ isOn: Bool) throws {
-        try dbQueue.write { db in
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO globals (name, value) VALUES (?, ?)",
-                arguments: [PERSON_RESET_QUERIES_GLOBAL_KEY, isOn ? "1" : "0"]
-            )
-        }
+        try setGlobalValue(isOn ? "1" : "0", name: PERSON_RESET_QUERIES_GLOBAL_KEY)
+    }
+
+    /// Whether the Person type's reset-on-connection-change option is on
+    /// (absent ⇒ off).
+    nonisolated static func personResetsQueriesOnConnectionChange(db: Database) throws -> Bool {
+        try globalValue(db: db, name: PERSON_RESET_QUERIES_GLOBAL_KEY) == "1"
     }
 
     /// Resets the SRS state of every ENABLED built-in query named by `changes`

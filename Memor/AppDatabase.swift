@@ -70,12 +70,9 @@ struct AppDatabase {
         let isPerson: Bool
     }
 
-    private struct CollectionInstanceValueRow: FetchableRecord, Decodable {
-        let id: Int64
-        let displayValue: String
-    }
-
-    private struct InstanceSearchRow: FetchableRecord, Decodable {
+    /// An instance id with its display (primary) field's value — the row
+    /// shape of the collection, type-instances and instance-search lists.
+    private struct InstanceDisplayValueRow: FetchableRecord, Decodable {
         let id: Int64
         let displayValue: String
     }
@@ -103,26 +100,9 @@ struct AppDatabase {
         let name: String
     }
 
-    private struct TypeInstancesValueRow: FetchableRecord, Decodable {
-        let id: Int64
-        let displayValue: String
-    }
-
     private struct TypeInstancesMembershipRow: FetchableRecord, Decodable {
         let instanceID: Int64
         let queryTypeID: Int64
-    }
-
-    private struct ImageFileAccessRecord: FetchableRecord, Decodable {
-        let id: Int64
-        let path: String
-        let bookmarkData: Data
-    }
-
-    private struct ImageFolderAccessRecord: FetchableRecord, Decodable {
-        let id: Int64
-        let path: String
-        let bookmarkData: Data
     }
 
     private struct StudyQueryRow: FetchableRecord, Decodable {
@@ -280,7 +260,7 @@ struct AppDatabase {
 
     private func restoreImageFileAccess() throws {
         let records = try dbQueue.read { db in
-            try ImageFileAccessRecord.fetchAll(
+            try BookmarkRow.fetchAll(
                 db,
                 sql: """
                     SELECT
@@ -362,7 +342,7 @@ struct AppDatabase {
 
     private func restoreImageFolderAccess() throws {
         let records = try dbQueue.read { db in
-            try ImageFolderAccessRecord.fetchAll(
+            try BookmarkRow.fetchAll(
                 db,
                 sql: """
                     SELECT
@@ -674,7 +654,7 @@ struct AppDatabase {
         return try body(fileURL)
     }
 
-    // Declared at type scope: a local type cannot be nested in a generic function.
+    // One security-scoped bookmark row of image_file / image_folder.
     private struct BookmarkRow: FetchableRecord, Decodable {
         let id: Int64
         let path: String
@@ -1047,7 +1027,7 @@ struct AppDatabase {
             for typeInfo in typeInfos {
                 let tableName = "\"type\(typeInfo.typeID)\""
                 let displayColumnName = "\"field\(typeInfo.fieldIndex)\""
-                let rows = try CollectionInstanceValueRow.fetchAll(
+                let rows = try InstanceDisplayValueRow.fetchAll(
                     db,
                     sql: """
                         SELECT
@@ -1408,12 +1388,7 @@ struct AppDatabase {
             let personTypeID = try? Self.fetchPersonTypeID(db: db)
             if typeID == personTypeID {
                 let changes = try Self.deletePersonRelations(db: db, instanceID: instanceID)
-                let resetFlag = try String.fetchOne(
-                    db,
-                    sql: "SELECT value FROM globals WHERE name = ?",
-                    arguments: [PERSON_RESET_QUERIES_GLOBAL_KEY]
-                ) == "1"
-                if resetFlag {
+                if try Self.personResetsQueriesOnConnectionChange(db: db) {
                     try Self.resetPersonQueriesForRelationshipChanges(db: db, changes: changes)
                 }
             }
@@ -1523,7 +1498,7 @@ struct AppDatabase {
         )
         let whereClause = searchConditions.sql.isEmpty ? "" : "\nWHERE \(searchConditions.sql)"
 
-        let rows = try PointMapInstanceSearchRow.fetchAll(
+        let rows = try MapInstanceTitleRow.fetchAll(
             db,
             sql: """
                 SELECT
@@ -2630,7 +2605,7 @@ struct AppDatabase {
                 }
             }
 
-            let instanceRows = try TypeInstancesValueRow.fetchAll(
+            let instanceRows = try InstanceDisplayValueRow.fetchAll(
                 db,
                 sql: """
                     SELECT
@@ -4755,6 +4730,21 @@ struct AppDatabase {
         }
     }
 
+    /// One `globals` row's value; nil when the row is absent.
+    nonisolated static func globalValue(db: Database, name: String) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT value FROM globals WHERE name = ?", arguments: [name])
+    }
+
+    /// Creates or replaces one `globals` row.
+    func setGlobalValue(_ value: String, name: String) throws {
+        try dbQueue.write { db in
+            try db.execute(
+                sql: "INSERT OR REPLACE INTO globals (name, value) VALUES (?, ?)",
+                arguments: [name, value]
+            )
+        }
+    }
+
     func fetchGlobalQueryHTML() throws -> String {
         try fetchCachedGlobal(named: "global_query_html", cache: globalQueryHTMLCache)
     }
@@ -4873,7 +4863,7 @@ struct AppDatabase {
         )
         let whereClause = searchConditions.sql.isEmpty ? "" : "\nWHERE \(searchConditions.sql)"
 
-        let rows = try InstanceSearchRow.fetchAll(
+        let rows = try InstanceDisplayValueRow.fetchAll(
             db,
             sql: """
                 SELECT
@@ -5159,7 +5149,8 @@ struct AppDatabase {
         let defaultZoom: Double
         let showAllPointsInQuestion: Bool
         let pointSize: PointMapPointSize
-        let priority: Int?
+        // effectivePrioritySQL over a NOT NULL column: never NULL.
+        let priority: Int
     }
 
     // A derived table that expands each pointmap_point into up to two rows — one
@@ -5190,7 +5181,9 @@ struct AppDatabase {
         )
         """
 
-    private struct PointMapInstanceSearchRow: FetchableRecord, Decodable {
+    /// A PointMap or BoundaryMap instance with its title — the row shape of
+    /// both map instance searches.
+    private struct MapInstanceTitleRow: FetchableRecord, Decodable {
         let instanceID: Int64
         let title: String
     }
@@ -5569,7 +5562,7 @@ struct AppDatabase {
                 kind: .pointMap,
                 pointMapPayload: payload,
                 isReverse: row.isReverse,
-                priority: row.priority ?? QUERY_PRIORITY_DEFAULT
+                priority: row.priority
             )
         }
     }
@@ -5590,12 +5583,7 @@ struct AppDatabase {
         let defaultCenterLng: Double
         let defaultZoom: Double
         let showAllBoundariesInQuestion: Bool
-        let priority: Int?
-    }
-
-    private struct BoundaryMapInstanceSearchRow: FetchableRecord, Decodable {
-        let instanceID: Int64
-        let title: String
+        let priority: Int
     }
 
 
@@ -5652,7 +5640,7 @@ struct AppDatabase {
         )
         let whereClause = searchConditions.sql.isEmpty ? "" : "\nWHERE \(searchConditions.sql)"
 
-        let rows = try BoundaryMapInstanceSearchRow.fetchAll(
+        let rows = try MapInstanceTitleRow.fetchAll(
             db,
             sql: """
                 SELECT
@@ -5870,7 +5858,7 @@ struct AppDatabase {
                 kind: .boundaryMap,
                 boundaryMapPayload: payload,
                 isReverse: row.isReverse,
-                priority: row.priority ?? QUERY_PRIORITY_DEFAULT
+                priority: row.priority
             )
         }
     }
@@ -6564,7 +6552,9 @@ struct AppDatabase {
         }
     }
 
-    nonisolated private static func escapeSQLiteLikePattern(_ value: String) -> String {
+    /// `value` with LIKE's wildcards escaped, for a pattern used with
+    /// `ESCAPE '\'`.
+    nonisolated static func escapeSQLiteLikePattern(_ value: String) -> String {
         value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "%", with: "\\%")

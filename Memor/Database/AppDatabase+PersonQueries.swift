@@ -2,13 +2,14 @@
 //  AppDatabase+PersonQueries.swift
 //  Memor
 //
-//  Built-in Person relationship queries: enablement, SRS apply/revert, and —
-//  most importantly — makePersonStudyQuery, the SINGLE seam where a built-in
-//  query's question/answer HTML is computed from relationship data. Study
-//  mode, the Query Preview window, and the MCP render_query tool must all go
-//  through it (directly or via fetchPersonQueryPreview) so every surface
-//  renders identically. The HTML flows through the normal template/CSS
-//  pipeline (StudyQuery.kind stays .standard).
+//  Built-in Person queries: enablement, SRS apply/revert, and — most
+//  importantly — makePersonStudyQuery, the seam where a built-in query's
+//  question/answer HTML is computed from SAVED relationship data: Study mode
+//  (fetchPersonStudyQueries) and the MCP render_query tool
+//  (fetchPersonQueryPreview) both go through it. The instance editor's Query
+//  Preview renders the unsaved draft instead, via fetchPersonDraftPreview,
+//  which must mirror its markup. The HTML flows through the normal
+//  template/CSS pipeline (StudyQuery.kind stays .standard).
 //
 
 import Foundation
@@ -24,20 +25,11 @@ extension AppDatabase {
     }
 
     func setPersonBuiltinQueryHTML(_ html: String) throws {
-        try dbQueue.write { db in
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO globals (name, value) VALUES (?, ?)",
-                arguments: [PERSON_BUILTIN_QUERY_HTML_GLOBAL_KEY, html]
-            )
-        }
+        try setGlobalValue(html, name: PERSON_BUILTIN_QUERY_HTML_GLOBAL_KEY)
     }
 
     nonisolated static func personBuiltinQueryHTML(db: Database) throws -> String {
-        try String.fetchOne(
-            db,
-            sql: "SELECT value FROM globals WHERE name = ?",
-            arguments: [PERSON_BUILTIN_QUERY_HTML_GLOBAL_KEY]
-        ) ?? PERSON_BUILTIN_QUERY_HTML_DEFAULT
+        try globalValue(db: db, name: PERSON_BUILTIN_QUERY_HTML_GLOBAL_KEY) ?? PERSON_BUILTIN_QUERY_HTML_DEFAULT
     }
 
     // MARK: - Office question template (shared by .office and .allOffices)
@@ -49,20 +41,11 @@ extension AppDatabase {
     }
 
     func setPersonOfficeQueryHTML(_ html: String) throws {
-        try dbQueue.write { db in
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO globals (name, value) VALUES (?, ?)",
-                arguments: [PERSON_OFFICE_QUERY_HTML_GLOBAL_KEY, html]
-            )
-        }
+        try setGlobalValue(html, name: PERSON_OFFICE_QUERY_HTML_GLOBAL_KEY)
     }
 
     nonisolated static func personOfficeQueryHTML(db: Database) throws -> String {
-        try String.fetchOne(
-            db,
-            sql: "SELECT value FROM globals WHERE name = ?",
-            arguments: [PERSON_OFFICE_QUERY_HTML_GLOBAL_KEY]
-        ) ?? PERSON_OFFICE_QUERY_HTML_DEFAULT
+        try globalValue(db: db, name: PERSON_OFFICE_QUERY_HTML_GLOBAL_KEY) ?? PERSON_OFFICE_QUERY_HTML_DEFAULT
     }
 
     /// The stored office query answer footer HTML, or the (empty) default.
@@ -73,20 +56,11 @@ extension AppDatabase {
     }
 
     func setPersonOfficeQueryFooterHTML(_ html: String) throws {
-        try dbQueue.write { db in
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO globals (name, value) VALUES (?, ?)",
-                arguments: [PERSON_OFFICE_QUERY_FOOTER_HTML_GLOBAL_KEY, html]
-            )
-        }
+        try setGlobalValue(html, name: PERSON_OFFICE_QUERY_FOOTER_HTML_GLOBAL_KEY)
     }
 
     nonisolated static func personOfficeQueryFooterHTML(db: Database) throws -> String {
-        try String.fetchOne(
-            db,
-            sql: "SELECT value FROM globals WHERE name = ?",
-            arguments: [PERSON_OFFICE_QUERY_FOOTER_HTML_GLOBAL_KEY]
-        ) ?? PERSON_OFFICE_QUERY_FOOTER_HTML_DEFAULT
+        try globalValue(db: db, name: PERSON_OFFICE_QUERY_FOOTER_HTML_GLOBAL_KEY) ?? PERSON_OFFICE_QUERY_FOOTER_HTML_DEFAULT
     }
 
     /// Appends the footer below an already-rendered office list; passes the
@@ -275,7 +249,6 @@ extension AppDatabase {
     nonisolated struct PersonPartnershipSummary {
         let id: Int64
         let partner: PersonRef
-        let sideInstanceIDs: [Int64]
         let startText: String
         let endText: String
     }
@@ -300,12 +273,9 @@ extension AppDatabase {
             } else {
                 partner = .instance(aID)
             }
-            var sides = [aID]
-            if let bID { sides.append(bID) }
             return PersonPartnershipSummary(
                 id: row["id"],
                 partner: partner,
-                sideInstanceIDs: sides,
                 startText: row["start_text"] as String? ?? "",
                 endText: row["end_text"] as String? ?? ""
             )
@@ -601,9 +571,8 @@ extension AppDatabase {
         )
     }
 
-    /// Preview a built-in query outside Study mode (Query Preview window and
-    /// MCP render_query). Uses the row's live SRS state when enabled, zeroes
-    /// otherwise.
+    /// Preview a built-in query outside Study mode (MCP render_query). Uses
+    /// the row's live SRS state when enabled, zeroes otherwise.
     func fetchPersonQueryPreview(instanceID: Int64, kind: PersonQueryKind, partnershipID: Int64?, officeID: Int64? = nil) throws -> StudyQuery {
         try dbQueue.read { db in
             let srs = try Row.fetchOne(
@@ -1050,8 +1019,9 @@ extension AppDatabase {
         officeID: Int64
     ) throws -> String {
         let selfLink = try personEntryHTML(db: db, ref: .instance(personID))
+        // Never empty: the question, built first, throws when the person
+        // doesn't hold the office.
         let stints = try fetchOfficeStints(db: db, instanceID: personID, officeID: officeID)
-        guard !stints.isEmpty else { return personNAHTML }
         let rows = try stints.enumerated().map { index, stint -> String in
             var center = selfLink
             if stints.count > 1 {
@@ -1355,10 +1325,11 @@ extension AppDatabase {
 
         var siblingIDs = try matchingChildIDs(role: .mother, ref: mother)
             .intersection(matchingChildIDs(role: .father, ref: father))
+        // The person is always in the answer: by id here, or (unsaved, in a
+        // draft preview) as the `selfName` line appended below.
         if let personID {
             siblingIDs.insert(personID)
         }
-        guard !siblingIDs.isEmpty || appendsUnsavedSelf else { return personNAHTML }
 
         // Rank: shared grouping order under the parents' partnership(s) first,
         // then the mother's (or father's) ungrouped order, then id.
