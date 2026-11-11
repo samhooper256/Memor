@@ -2412,45 +2412,63 @@ struct AppDatabase {
         overrideInterval: Int64? = nil
     ) throws -> StudyResponseOutcome {
         try dbQueue.write { db in
-            guard let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT interval, query_state
-                    FROM query
-                    WHERE instance_id = ? AND query_type_id = ?
-                    """,
-                arguments: [instanceID, queryTypeID]
-            ) else {
-                throw DatabaseError(message: "Study query not found.")
-            }
-
-            let currentInterval = row["interval"] as Int64? ?? 0
-            let currentState = QueryState(rawValue: row["query_state"] as Int? ?? 0) ?? .zero
-            let outcome = studyResponseOutcome(
-                currentState: currentState,
-                currentInterval: currentInterval,
-                rating: rating
+            try Self.applyStudyResponse(
+                db: db,
+                table: "query",
+                whereSQL: "instance_id = ? AND query_type_id = ?",
+                whereArguments: [instanceID, queryTypeID],
+                notFoundMessage: "Study query not found.",
+                rating: rating,
+                answeredAtTimestamp: answeredAtTimestamp,
+                overrideInterval: overrideInterval
             )
-            let updatedInterval = overrideInterval ?? outcome.newInterval
-
-            try db.execute(
-                sql: """
-                    UPDATE query
-                    SET query_state = ?,
-                        last_answered_timestamp = ?,
-                        interval = ?
-                    WHERE instance_id = ? AND query_type_id = ?
-                    """,
-                arguments: [
-                    outcome.newState.rawValue,
-                    answeredAtTimestamp,
-                    updatedInterval,
-                    instanceID,
-                    queryTypeID
-                ]
-            )
-            return StudyResponseOutcome(newState: outcome.newState, newInterval: updatedInterval)
         }
+    }
+
+    /// The read–compute–write behind every apply…StudyResponse (standard,
+    /// PointMap, BoundaryMap, Person): reads the one SRS row `whereSQL` picks
+    /// out of `table`, runs the rating through studyResponseOutcome, and
+    /// stores the new state, answer time and interval (`overrideInterval`
+    /// replaces the computed one). Throws `notFoundMessage` when the row is
+    /// gone — a query disabled or deleted since it was shown.
+    static func applyStudyResponse(
+        db: Database,
+        table: String,
+        whereSQL: String,
+        whereArguments: StatementArguments,
+        notFoundMessage: String,
+        rating: StudyResponseRating,
+        answeredAtTimestamp: Int64,
+        overrideInterval: Int64?
+    ) throws -> StudyResponseOutcome {
+        guard let row = try Row.fetchOne(
+            db,
+            sql: "SELECT interval, query_state FROM \(table) WHERE \(whereSQL)",
+            arguments: whereArguments
+        ) else {
+            throw DatabaseError(message: notFoundMessage)
+        }
+
+        let currentInterval = row["interval"] as Int64? ?? 0
+        let currentState = QueryState(rawValue: row["query_state"] as Int? ?? 0) ?? .zero
+        let outcome = studyResponseOutcome(
+            currentState: currentState,
+            currentInterval: currentInterval,
+            rating: rating
+        )
+        let updatedInterval = overrideInterval ?? outcome.newInterval
+
+        var arguments: StatementArguments = [outcome.newState.rawValue, answeredAtTimestamp, updatedInterval]
+        arguments += whereArguments
+        try db.execute(
+            sql: """
+                UPDATE \(table)
+                SET query_state = ?, last_answered_timestamp = ?, interval = ?
+                WHERE \(whereSQL)
+                """,
+            arguments: arguments
+        )
+        return StudyResponseOutcome(newState: outcome.newState, newInterval: updatedInterval)
     }
 
     func fetchQueryIntervals(forInstanceID instanceID: Int64) throws -> [Int64: Int64] {
@@ -4119,34 +4137,17 @@ struct AppDatabase {
         overrideInterval: Int64? = nil,
         isReverse: Bool = false
     ) throws -> StudyResponseOutcome {
-        let direction = isReverse ? 1 : 0
-        return try dbQueue.write { db in
-            guard let row = try Row.fetchOne(
-                db,
-                sql: "SELECT interval, query_state FROM pointmap_query WHERE point_id = ? AND is_reverse = ?",
-                arguments: [pointID, direction]
-            ) else {
-                throw DatabaseError(message: "PointMap query not found.")
-            }
-
-            let currentInterval = row["interval"] as Int64? ?? 0
-            let currentState = QueryState(rawValue: row["query_state"] as Int? ?? 0) ?? .zero
-            let outcome = studyResponseOutcome(
-                currentState: currentState,
-                currentInterval: currentInterval,
-                rating: rating
+        try dbQueue.write { db in
+            try Self.applyStudyResponse(
+                db: db,
+                table: "pointmap_query",
+                whereSQL: "point_id = ? AND is_reverse = ?",
+                whereArguments: [pointID, isReverse ? 1 : 0],
+                notFoundMessage: "PointMap query not found.",
+                rating: rating,
+                answeredAtTimestamp: answeredAtTimestamp,
+                overrideInterval: overrideInterval
             )
-            let updatedInterval = overrideInterval ?? outcome.newInterval
-
-            try db.execute(
-                sql: """
-                    UPDATE pointmap_query
-                    SET query_state = ?, last_answered_timestamp = ?, interval = ?
-                    WHERE point_id = ? AND is_reverse = ?
-                    """,
-                arguments: [outcome.newState.rawValue, answeredAtTimestamp, updatedInterval, pointID, direction]
-            )
-            return StudyResponseOutcome(newState: outcome.newState, newInterval: updatedInterval)
         }
     }
 
@@ -4447,34 +4448,17 @@ struct AppDatabase {
         overrideInterval: Int64? = nil,
         isReverse: Bool = false
     ) throws -> StudyResponseOutcome {
-        let direction = isReverse ? 1 : 0
-        return try dbQueue.write { db in
-            guard let row = try Row.fetchOne(
-                db,
-                sql: "SELECT interval, query_state FROM boundarymap_query WHERE attachment_id = ? AND is_reverse = ?",
-                arguments: [attachmentID, direction]
-            ) else {
-                throw DatabaseError(message: "BoundaryMap query not found.")
-            }
-
-            let currentInterval = row["interval"] as Int64? ?? 0
-            let currentState = QueryState(rawValue: row["query_state"] as Int? ?? 0) ?? .zero
-            let outcome = studyResponseOutcome(
-                currentState: currentState,
-                currentInterval: currentInterval,
-                rating: rating
+        try dbQueue.write { db in
+            try Self.applyStudyResponse(
+                db: db,
+                table: "boundarymap_query",
+                whereSQL: "attachment_id = ? AND is_reverse = ?",
+                whereArguments: [attachmentID, isReverse ? 1 : 0],
+                notFoundMessage: "BoundaryMap query not found.",
+                rating: rating,
+                answeredAtTimestamp: answeredAtTimestamp,
+                overrideInterval: overrideInterval
             )
-            let updatedInterval = overrideInterval ?? outcome.newInterval
-
-            try db.execute(
-                sql: """
-                    UPDATE boundarymap_query
-                    SET query_state = ?, last_answered_timestamp = ?, interval = ?
-                    WHERE attachment_id = ? AND is_reverse = ?
-                    """,
-                arguments: [outcome.newState.rawValue, answeredAtTimestamp, updatedInterval, attachmentID, direction]
-            )
-            return StudyResponseOutcome(newState: outcome.newState, newInterval: updatedInterval)
         }
     }
 

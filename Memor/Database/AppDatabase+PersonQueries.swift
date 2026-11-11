@@ -469,35 +469,16 @@ extension AppDatabase {
         overrideInterval: Int64? = nil
     ) throws -> StudyResponseOutcome {
         try dbQueue.write { db in
-            guard let row = try Row.fetchOne(
-                db,
-                sql: """
-                    SELECT interval, query_state FROM person_query
-                    WHERE instance_id = ? AND kind = ? AND partnership_id IS ? AND office_id IS ?
-                    """,
-                arguments: [instanceID, kind.rawValue, partnershipID, officeID]
-            ) else {
-                throw DatabaseError(message: "Person query not found.")
-            }
-
-            let currentInterval = row["interval"] as Int64? ?? 0
-            let currentState = QueryState(rawValue: row["query_state"] as Int? ?? 0) ?? .zero
-            let outcome = studyResponseOutcome(
-                currentState: currentState,
-                currentInterval: currentInterval,
-                rating: rating
+            try Self.applyStudyResponse(
+                db: db,
+                table: "person_query",
+                whereSQL: "instance_id = ? AND kind = ? AND partnership_id IS ? AND office_id IS ?",
+                whereArguments: [instanceID, kind.rawValue, partnershipID, officeID],
+                notFoundMessage: "Person query not found.",
+                rating: rating,
+                answeredAtTimestamp: answeredAtTimestamp,
+                overrideInterval: overrideInterval
             )
-            let updatedInterval = overrideInterval ?? outcome.newInterval
-
-            try db.execute(
-                sql: """
-                    UPDATE person_query
-                    SET query_state = ?, last_answered_timestamp = ?, interval = ?
-                    WHERE instance_id = ? AND kind = ? AND partnership_id IS ? AND office_id IS ?
-                    """,
-                arguments: [outcome.newState.rawValue, answeredAtTimestamp, updatedInterval, instanceID, kind.rawValue, partnershipID, officeID]
-            )
-            return StudyResponseOutcome(newState: outcome.newState, newInterval: updatedInterval)
         }
     }
 
