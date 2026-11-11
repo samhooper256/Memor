@@ -230,6 +230,13 @@ struct SearchQueryTextField: NSViewRepresentable {
             highlightingTextView.placeholderString = placeholder
             highlightingTextView.needsDisplay = true
         }
+        // The flag follows the host's mode (the Search window switches
+        // between instance and query search under one field), so the text
+        // already in the box is recolored when it flips.
+        if context.coordinator.highlightsNoQueries != highlightsNoQueries {
+            context.coordinator.highlightsNoQueries = highlightsNoQueries
+            context.coordinator.applySyntaxHighlighting()
+        }
         if textView.string != text {
             textView.string = text
             context.coordinator.applySyntaxHighlighting()
