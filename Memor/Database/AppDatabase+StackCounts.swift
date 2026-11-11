@@ -266,9 +266,7 @@ extension AppDatabase {
                 case .none:
                     let condition = makeQuerySearchConditions(
                         tableAlias: "instance_table",
-                        typeName: typeInfo.typeName,
-                        typeID: typeInfo.typeID,
-                        fieldIndices: typeInfo.allFieldIndices,
+                        typeInfo: typeInfo,
                         expression: expression
                     )
                     try collect(fromClause: fromClause, srsAlias: "query", matchSQL: condition.sql, matchArguments: condition.arguments)
@@ -289,9 +287,7 @@ extension AppDatabase {
                 case .none:
                     let condition = makeQuerySearchConditions(
                         tableAlias: "instance_table",
-                        typeName: personTypeInfo.typeName,
-                        typeID: personTypeInfo.typeID,
-                        fieldIndices: personTypeInfo.allFieldIndices,
+                        typeInfo: personTypeInfo,
                         expression: expression,
                         srsAlias: "pq"
                     )
@@ -421,9 +417,7 @@ extension AppDatabase {
                 case .none:
                     let condition = makeQuerySearchConditions(
                         tableAlias: "instance_table",
-                        typeName: typeInfo.typeName,
-                        typeID: typeInfo.typeID,
-                        fieldIndices: typeInfo.allFieldIndices,
+                        typeInfo: typeInfo,
                         expression: expression
                     )
                     includedGroups.append((groupIndex, condition.sql, condition.arguments))
@@ -463,9 +457,7 @@ extension AppDatabase {
                 case .none:
                     let condition = makeQuerySearchConditions(
                         tableAlias: "instance_table",
-                        typeName: personTypeInfo.typeName,
-                        typeID: personTypeInfo.typeID,
-                        fieldIndices: personTypeInfo.allFieldIndices,
+                        typeInfo: personTypeInfo,
                         expression: expression,
                         srsAlias: "pq"
                     )

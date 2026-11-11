@@ -1650,9 +1650,7 @@ struct AppDatabase {
             for typeInfo in try fetchInstanceSearchTypeInfos(db: db) {
                 let searchConditions = makeInstanceSearchConditions(
                     tableAlias: tableAlias,
-                    typeName: typeInfo.typeName,
-                    typeID: typeInfo.typeID,
-                    fieldIndices: typeInfo.allFieldIndices,
+                    typeInfo: typeInfo,
                     expression: parsedQuery.expression
                 )
                 let whereClause = searchConditions.sql.isEmpty ? "" : "\nWHERE \(searchConditions.sql)"
@@ -1988,9 +1986,7 @@ struct AppDatabase {
                 let tableAlias = "instance_table"
                 let searchConditions = makeQuerySearchConditions(
                     tableAlias: tableAlias,
-                    typeName: typeInfo.typeName,
-                    typeID: typeInfo.typeID,
-                    fieldIndices: typeInfo.allFieldIndices,
+                    typeInfo: typeInfo,
                     expression: parsedQuery.expression
                 )
                 let whereClause = searchConditions.sql.isEmpty ? "1" : searchConditions.sql
@@ -2014,9 +2010,7 @@ struct AppDatabase {
                 if typeInfo.typeID == personTypeID {
                     let personConditions = makeQuerySearchConditions(
                         tableAlias: tableAlias,
-                        typeName: typeInfo.typeName,
-                        typeID: typeInfo.typeID,
-                        fieldIndices: typeInfo.allFieldIndices,
+                        typeInfo: typeInfo,
                         expression: parsedQuery.expression,
                         srsAlias: "pq"
                     )
@@ -2645,9 +2639,7 @@ struct AppDatabase {
                 }
                 let conditions = makeInstanceSearchConditions(
                     tableAlias: tableAlias,
-                    typeName: typeInfo.typeName,
-                    typeID: typeInfo.typeID,
-                    fieldIndices: typeInfo.allFieldIndices,
+                    typeInfo: typeInfo,
                     expression: parsedQuery.expression
                 )
                 if !conditions.sql.isEmpty {
@@ -4993,9 +4985,7 @@ struct AppDatabase {
         let displayColumnName = "\"field\(typeInfo.displayFieldIndex)\""
         let searchConditions = makeInstanceSearchConditions(
             tableAlias: tableAlias,
-            typeName: typeInfo.typeName,
-            typeID: typeInfo.typeID,
-            fieldIndices: typeInfo.allFieldIndices,
+            typeInfo: typeInfo,
             expression: parsedQuery.expression
         )
         let whereClause = searchConditions.sql.isEmpty ? "" : "\nWHERE \(searchConditions.sql)"
@@ -5030,9 +5020,7 @@ struct AppDatabase {
         let displayColumnName = "\"field\(typeInfo.displayFieldIndex)\""
         let searchConditions = makeInstanceSearchConditions(
             tableAlias: tableAlias,
-            typeName: typeInfo.typeName,
-            typeID: typeInfo.typeID,
-            fieldIndices: typeInfo.allFieldIndices,
+            typeInfo: typeInfo,
             expression: parsedQuery.expression
         )
         let whereClause = searchConditions.sql.isEmpty ? "" : "\nWHERE \(searchConditions.sql)"
@@ -5077,9 +5065,7 @@ struct AppDatabase {
         let displayColumnName = "\"field\(typeInfo.displayFieldIndex)\""
         let searchConditions = makeQuerySearchConditions(
             tableAlias: tableAlias,
-            typeName: typeInfo.typeName,
-            typeID: typeInfo.typeID,
-            fieldIndices: typeInfo.allFieldIndices,
+            typeInfo: typeInfo,
             expression: parsedQuery.expression
         )
         let whereClause = searchConditions.sql.isEmpty ? "" : "\nWHERE \(searchConditions.sql)"
@@ -5203,9 +5189,7 @@ struct AppDatabase {
         let tableAlias = "instance_table"
         let searchConditions = makeQuerySearchConditions(
             tableAlias: tableAlias,
-            typeName: typeInfo.typeName,
-            typeID: typeInfo.typeID,
-            fieldIndices: typeInfo.allFieldIndices,
+            typeInfo: typeInfo,
             expression: parsedQuery.expression
         )
         var arguments = searchConditions.arguments
@@ -6373,16 +6357,14 @@ struct AppDatabase {
 
     private func makeInstanceSearchConditions(
         tableAlias: String,
-        typeName: String,
-        typeID: Int64,
-        fieldIndices: [Int],
+        typeInfo: InstanceSearchTypeInfo,
         expression: SearchExpression?
     ) -> (sql: String, arguments: StatementArguments) {
         makeSearchConditions(
             tableAlias: tableAlias,
-            typeName: typeName,
-            typeID: typeID,
-            fieldIndices: fieldIndices,
+            typeName: typeInfo.typeName,
+            typeID: typeInfo.typeID,
+            fieldIndices: typeInfo.allFieldIndices,
             expression: expression,
             context: .instances
         )
@@ -6394,17 +6376,15 @@ struct AppDatabase {
     // person_query seam, see personQueryJoinFrom).
     nonisolated func makeQuerySearchConditions(
         tableAlias: String,
-        typeName: String,
-        typeID: Int64,
-        fieldIndices: [Int],
+        typeInfo: InstanceSearchTypeInfo,
         expression: SearchExpression?,
         srsAlias: String = "query"
     ) -> (sql: String, arguments: StatementArguments) {
         makeSearchConditions(
             tableAlias: tableAlias,
-            typeName: typeName,
-            typeID: typeID,
-            fieldIndices: fieldIndices,
+            typeName: typeInfo.typeName,
+            typeID: typeInfo.typeID,
+            fieldIndices: typeInfo.allFieldIndices,
             expression: expression,
             srsAlias: srsAlias,
             context: srsAlias == "pq" ? .personQueries : .standardQueries

@@ -368,9 +368,7 @@ extension AppDatabase {
     ) throws -> [PersonQueryScanRow] {
         let searchConditions = makeQuerySearchConditions(
             tableAlias: "instance_table",
-            typeName: typeInfo.typeName,
-            typeID: typeInfo.typeID,
-            fieldIndices: typeInfo.allFieldIndices,
+            typeInfo: typeInfo,
             expression: parsedQuery.expression,
             srsAlias: "pq"
         )
