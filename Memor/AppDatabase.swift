@@ -443,23 +443,34 @@ struct AppDatabase {
         }
     }
 
+    /// The FlashcardType projection (with each type's instance count), up to
+    /// its FROM/JOIN; a caller adds WHERE, then `flashcardTypeGroupBySQL`,
+    /// then its ordering.
+    private static let flashcardTypeSelectSQL = """
+        SELECT
+            "type".id,
+            "type".name,
+            COALESCE("type".description, '') AS description,
+            "type".css,
+            CASE WHEN COALESCE("type".is_builtin, 0) = 0 THEN 0 ELSE 1 END AS isBuiltin,
+            CASE WHEN COALESCE("type".is_pinned, 0) = 0 THEN 0 ELSE 1 END AS isPinned,
+            COUNT(instance_id_type_id.instance_id) AS instanceCount
+        FROM "type"
+        LEFT JOIN instance_id_type_id
+            ON instance_id_type_id.type_id = "type".id
+        """
+
+    private static let flashcardTypeGroupBySQL = """
+        GROUP BY "type".id, "type".name, "type".description, "type".css, "type".is_builtin, "type".is_pinned
+        """
+
     func fetchTypes() throws -> [FlashcardType] {
         try dbQueue.read { db in
             try FlashcardType.fetchAll(
                 db,
                 sql: """
-                    SELECT
-                        "type".id,
-                        "type".name,
-                        COALESCE("type".description, '') AS description,
-                        "type".css,
-                        CASE WHEN COALESCE("type".is_builtin, 0) = 0 THEN 0 ELSE 1 END AS isBuiltin,
-                        CASE WHEN COALESCE("type".is_pinned, 0) = 0 THEN 0 ELSE 1 END AS isPinned,
-                        COUNT(instance_id_type_id.instance_id) AS instanceCount
-                    FROM "type"
-                    LEFT JOIN instance_id_type_id
-                        ON instance_id_type_id.type_id = "type".id
-                    GROUP BY "type".id, "type".name, "type".description, "type".css, "type".is_builtin, "type".is_pinned
+                    \(Self.flashcardTypeSelectSQL)
+                    \(Self.flashcardTypeGroupBySQL)
                     ORDER BY name COLLATE NOCASE, id
                     """
             )
@@ -471,18 +482,8 @@ struct AppDatabase {
             try FlashcardType.fetchAll(
                 db,
                 sql: """
-                    SELECT
-                        "type".id,
-                        "type".name,
-                        COALESCE("type".description, '') AS description,
-                        "type".css,
-                        CASE WHEN COALESCE("type".is_builtin, 0) = 0 THEN 0 ELSE 1 END AS isBuiltin,
-                        CASE WHEN COALESCE("type".is_pinned, 0) = 0 THEN 0 ELSE 1 END AS isPinned,
-                        COUNT(instance_id_type_id.instance_id) AS instanceCount
-                    FROM "type"
-                    LEFT JOIN instance_id_type_id
-                        ON instance_id_type_id.type_id = "type".id
-                    GROUP BY "type".id, "type".name, "type".description, "type".css, "type".is_builtin, "type".is_pinned
+                    \(Self.flashcardTypeSelectSQL)
+                    \(Self.flashcardTypeGroupBySQL)
                     ORDER BY id
                     """
             )
@@ -494,19 +495,9 @@ struct AppDatabase {
             try FlashcardType.fetchOne(
                 db,
                 sql: """
-                    SELECT
-                        "type".id,
-                        "type".name,
-                        COALESCE("type".description, '') AS description,
-                        "type".css,
-                        CASE WHEN COALESCE("type".is_builtin, 0) = 0 THEN 0 ELSE 1 END AS isBuiltin,
-                        CASE WHEN COALESCE("type".is_pinned, 0) = 0 THEN 0 ELSE 1 END AS isPinned,
-                        COUNT(instance_id_type_id.instance_id) AS instanceCount
-                    FROM "type"
-                    LEFT JOIN instance_id_type_id
-                        ON instance_id_type_id.type_id = "type".id
+                    \(Self.flashcardTypeSelectSQL)
                     WHERE "type".id = ?
-                    GROUP BY "type".id, "type".name, "type".description, "type".css, "type".is_builtin, "type".is_pinned
+                    \(Self.flashcardTypeGroupBySQL)
                     """,
                 arguments: [typeID]
             )
