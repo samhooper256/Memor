@@ -573,22 +573,7 @@ extension AppDatabase {
     ) throws -> StudyQuery {
         let personTypeID = try fetchPersonTypeID(db: db)
 
-        let fields = try TypeField.fetchAll(
-            db,
-            sql: """
-                SELECT
-                    id,
-                    type_id AS typeID,
-                    name,
-                    field_index AS fieldIndex,
-                    field_display_index AS fieldDisplayIndex,
-                    field_type AS fieldType
-                FROM field
-                WHERE type_id = ?
-                ORDER BY field_display_index, id
-                """,
-            arguments: [personTypeID]
-        )
+        let fields = try fetchTypeFields(db: db, typeID: personTypeID, inDisplayOrder: true)
         guard let row = try Row.fetchOne(
             db,
             sql: "SELECT * FROM \"type\(personTypeID)\" WHERE id = ?",

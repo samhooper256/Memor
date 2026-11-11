@@ -168,8 +168,9 @@ struct TypeField: Identifiable, FetchableRecord, Decodable {
         self.isProtected = isProtected
     }
 
-    // Lenient: SELECTs that don't project isPrimary / fieldType / isProtected
-    // default them to false / .text / false respectively.
+    // Lenient: a missing, NULL or unrecognized isPrimary / fieldType /
+    // isProtected reads as false / .text / false. (Every field list comes from
+    // AppDatabase.fetchTypeFields, which projects all three.)
     enum CodingKeys: String, CodingKey {
         case id, typeID, name, fieldIndex, fieldDisplayIndex, isPrimary, fieldType, isProtected
     }

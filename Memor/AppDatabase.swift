@@ -515,12 +515,17 @@ struct AppDatabase {
 
     func fetchTypeID(instanceID: Int64) throws -> Int64? {
         try dbQueue.read { db in
-            try Int64.fetchOne(
-                db,
-                sql: "SELECT type_id FROM instance_id_type_id WHERE instance_id = ?",
-                arguments: [instanceID]
-            )
+            try Self.fetchTypeID(db: db, instanceID: instanceID)
         }
+    }
+
+    /// The type an instance belongs to; nil for an unknown instance id.
+    nonisolated static func fetchTypeID(db: Database, instanceID: Int64) throws -> Int64? {
+        try Int64.fetchOne(
+            db,
+            sql: "SELECT type_id FROM instance_id_type_id WHERE instance_id = ?",
+            arguments: [instanceID]
+        )
     }
 
     func fetchCollections() throws -> [Collection] {
@@ -1416,15 +1421,7 @@ struct AppDatabase {
 
     func deleteInstance(instanceID: Int64) throws {
         try dbQueue.write { db in
-            guard let typeID = try Int64.fetchOne(
-                db,
-                sql: """
-                    SELECT type_id
-                    FROM instance_id_type_id
-                    WHERE instance_id = ?
-                    """,
-                arguments: [instanceID]
-            ) else {
+            guard let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID) else {
                 throw DatabaseError(message: "Instance not found.")
             }
 
@@ -1749,7 +1746,7 @@ struct AppDatabase {
             if let cached = fieldsByTypeID[typeInfo.typeID] {
                 fields = cached
             } else {
-                fields = try fetchTypeFields(db: db, typeID: typeInfo.typeID)
+                fields = try Self.fetchTypeFields(db: db, typeID: typeInfo.typeID)
                 fieldsByTypeID[typeInfo.typeID] = fields
             }
             guard let field = fields.first(where: { Self.sqliteNocaseEquals($0.name, entry.fieldName) }) else {
@@ -2584,47 +2581,13 @@ struct AppDatabase {
 
     func fetchFields(forTypeID typeID: Int64) throws -> [TypeField] {
         try dbQueue.read { db in
-            try TypeField.fetchAll(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        field_index AS fieldIndex,
-                        field_display_index AS fieldDisplayIndex,
-                        COALESCE(is_primary, 0) AS isPrimary,
-                        field_type AS fieldType,
-                        COALESCE(is_protected, 0) AS isProtected
-                    FROM field
-                    WHERE type_id = ?
-                    ORDER BY field_index, id
-                    """,
-                arguments: [typeID]
-            )
+            try Self.fetchTypeFields(db: db, typeID: typeID)
         }
     }
 
     func fetchFieldsForDisplay(forTypeID typeID: Int64) throws -> [TypeField] {
         try dbQueue.read { db in
-            try TypeField.fetchAll(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        field_index AS fieldIndex,
-                        field_display_index AS fieldDisplayIndex,
-                        COALESCE(is_primary, 0) AS isPrimary,
-                        field_type AS fieldType,
-                        COALESCE(is_protected, 0) AS isProtected
-                    FROM field
-                    WHERE type_id = ?
-                    ORDER BY field_display_index, id
-                    """,
-                arguments: [typeID]
-            )
+            try Self.fetchTypeFields(db: db, typeID: typeID, inDisplayOrder: true)
         }
     }
 
@@ -2863,33 +2826,11 @@ struct AppDatabase {
 
     func fetchInstanceEditorData(instanceID: Int64) throws -> InstanceEditorData {
         try dbQueue.read { db in
-            guard let typeID = try Int64.fetchOne(
-                db,
-                sql: """
-                    SELECT type_id
-                    FROM instance_id_type_id
-                    WHERE instance_id = ?
-                    """,
-                arguments: [instanceID]
-            ) else {
+            guard let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID) else {
                 throw DatabaseError(message: "Instance not found.")
             }
 
-            let fields = try TypeField.fetchAll(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        field_index AS fieldIndex,
-                        field_display_index AS fieldDisplayIndex
-                    FROM field
-                    WHERE type_id = ?
-                    ORDER BY field_index, id
-                    """,
-                arguments: [typeID]
-            )
+            let fields = try Self.fetchTypeFields(db: db, typeID: typeID)
 
             let tableName = "\"type\(typeID)\""
             let selectColumns = fields.map { field in
@@ -2967,15 +2908,7 @@ struct AppDatabase {
                 return boundaryMapPreview
             }
 
-            guard let typeID = try Int64.fetchOne(
-                db,
-                sql: """
-                    SELECT type_id
-                    FROM instance_id_type_id
-                    WHERE instance_id = ?
-                    """,
-                arguments: [instanceID]
-            ) else {
+            guard let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID) else {
                 throw DatabaseError(message: "Instance not found.")
             }
 
@@ -3088,15 +3021,7 @@ struct AppDatabase {
     }
 
     private func fetchQueryPreview(db: Database, instanceID: Int64, queryTypeID: Int64) throws -> StudyQuery {
-        guard let typeID = try Int64.fetchOne(
-            db,
-            sql: """
-                SELECT type_id
-                FROM instance_id_type_id
-                WHERE instance_id = ?
-                """,
-            arguments: [instanceID]
-        ) else {
+        guard let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID) else {
             throw DatabaseError(message: "Instance not found.")
         }
 
@@ -3404,22 +3329,7 @@ struct AppDatabase {
 
     func createQueryType(forTypeID typeID: Int64, name: String) throws -> QueryType {
         try dbQueue.write { db in
-            let fieldsForDisplay = try TypeField.fetchAll(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        field_index AS fieldIndex,
-                        field_display_index AS fieldDisplayIndex,
-                        COALESCE(is_primary, 0) AS isPrimary
-                    FROM field
-                    WHERE type_id = ?
-                    ORDER BY field_display_index, id
-                    """,
-                arguments: [typeID]
-            )
+            let fieldsForDisplay = try Self.fetchTypeFields(db: db, typeID: typeID, inDisplayOrder: true)
 
             guard let primaryDisplayField = fieldsForDisplay.sorted(by: Self.primaryFieldOrdering).first else {
                 throw DatabaseError(message: "Type has no fields.")
@@ -3557,22 +3467,7 @@ struct AppDatabase {
             )
             let instanceID = db.lastInsertedRowID
 
-            let fields = try TypeField.fetchAll(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        field_index AS fieldIndex,
-                        field_display_index AS fieldDisplayIndex,
-                        field_type AS fieldType
-                    FROM field
-                    WHERE type_id = ?
-                    ORDER BY field_index, id
-                    """,
-                arguments: [typeID]
-            )
+            let fields = try Self.fetchTypeFields(db: db, typeID: typeID)
 
             let fieldColumnNames = fields.map { field in
                 "field\(field.fieldIndex)"
@@ -3621,34 +3516,11 @@ struct AppDatabase {
         queryTypeIDs: Set<Int64>
     ) throws {
         try dbQueue.write { db in
-            guard let typeID = try Int64.fetchOne(
-                db,
-                sql: """
-                    SELECT type_id
-                    FROM instance_id_type_id
-                    WHERE instance_id = ?
-                    """,
-                arguments: [instanceID]
-            ) else {
+            guard let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID) else {
                 throw DatabaseError(message: "Instance not found.")
             }
 
-            let fields = try TypeField.fetchAll(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        field_index AS fieldIndex,
-                        field_display_index AS fieldDisplayIndex,
-                        field_type AS fieldType
-                    FROM field
-                    WHERE type_id = ?
-                    ORDER BY field_index, id
-                    """,
-                arguments: [typeID]
-            )
+            let fields = try Self.fetchTypeFields(db: db, typeID: typeID)
 
             let assignments = fields.map { field in
                 "\"field\(field.fieldIndex)\" = ?"
@@ -3775,28 +3647,8 @@ struct AppDatabase {
                     }
                 }
             }
-            func fetchFields(_ typeID: Int64) throws -> [TypeField] {
-                try TypeField.fetchAll(
-                    db,
-                    sql: """
-                        SELECT
-                            id,
-                            type_id AS typeID,
-                            name,
-                            field_index AS fieldIndex,
-                            field_display_index AS fieldDisplayIndex,
-                            COALESCE(is_primary, 0) AS isPrimary,
-                            field_type AS fieldType
-                        FROM field
-                        WHERE type_id = ?
-                        ORDER BY field_index, id
-                        """,
-                    arguments: [typeID]
-                )
-            }
-
-            let sourceFields = try fetchFields(sourceTypeID)
-            let destFields = try fetchFields(destTypeID)
+            let sourceFields = try Self.fetchTypeFields(db: db, typeID: sourceTypeID)
+            let destFields = try Self.fetchTypeFields(db: db, typeID: destTypeID)
             let sourceFieldByID = Dictionary(uniqueKeysWithValues: sourceFields.map { ($0.id, $0) })
 
             // Validate the mapping references real fields.
@@ -3846,11 +3698,7 @@ struct AppDatabase {
 
             for instanceID in instanceIDs {
                 // Confirm the instance exists and is currently of the source type.
-                guard let currentTypeID = try Int64.fetchOne(
-                    db,
-                    sql: "SELECT type_id FROM instance_id_type_id WHERE instance_id = ?",
-                    arguments: [instanceID]
-                ) else {
+                guard let currentTypeID = try Self.fetchTypeID(db: db, instanceID: instanceID) else {
                     throw DatabaseError(message: "Instance \(instanceID) not found.")
                 }
                 guard currentTypeID == sourceTypeID else {
@@ -4910,11 +4758,7 @@ struct AppDatabase {
 
     // An instance's display value: its primary/first display field's raw text.
     nonisolated static func fetchInstanceDisplayValue(db: Database, instanceID: Int64) throws -> String {
-        guard let typeID = try Int64.fetchOne(
-            db,
-            sql: "SELECT type_id FROM instance_id_type_id WHERE instance_id = ?",
-            arguments: [instanceID]
-        ) else {
+        guard let typeID = try fetchTypeID(db: db, instanceID: instanceID) else {
             return ""
         }
         guard let fieldIndex = try Int.fetchOne(
@@ -5318,7 +5162,14 @@ struct AppDatabase {
         }
     }
 
-    private func fetchTypeFields(db: Database, typeID: Int64) throws -> [TypeField] {
+    /// A type's fields, every TypeField column projected, in storage order
+    /// (field_index) or — `inDisplayOrder` — display order. The one place the
+    /// field list is read inside a transaction.
+    nonisolated static func fetchTypeFields(
+        db: Database,
+        typeID: Int64,
+        inDisplayOrder: Bool = false
+    ) throws -> [TypeField] {
         try TypeField.fetchAll(
             db,
             sql: """
@@ -5328,10 +5179,12 @@ struct AppDatabase {
                     name,
                     field_index AS fieldIndex,
                     field_display_index AS fieldDisplayIndex,
-                    field_type AS fieldType
+                    COALESCE(is_primary, 0) AS isPrimary,
+                    field_type AS fieldType,
+                    COALESCE(is_protected, 0) AS isProtected
                 FROM field
                 WHERE type_id = ?
-                ORDER BY field_index, id
+                ORDER BY \(inDisplayOrder ? "field_display_index" : "field_index"), id
                 """,
             arguments: [typeID]
         )
@@ -5342,7 +5195,7 @@ struct AppDatabase {
         typeInfo: InstanceSearchTypeInfo,
         queryRow: StudyQueryRow
     ) throws -> StudyQuery {
-        let fields = try fetchTypeFields(db: db, typeID: typeInfo.typeID)
+        let fields = try Self.fetchTypeFields(db: db, typeID: typeInfo.typeID)
 
         let tableName = "\"type\(typeInfo.typeID)\""
         guard let row = try Row.fetchOne(
@@ -5442,7 +5295,7 @@ struct AppDatabase {
         // One field fetch per type plus one batched instance fetch per 500 ids
         // instead of two statements per query row — a session-start bucket load
         // over a large stack was paying 2N statements here, on the main thread.
-        let fields = try fetchTypeFields(db: db, typeID: typeInfo.typeID)
+        let fields = try Self.fetchTypeFields(db: db, typeID: typeInfo.typeID)
         let uniqueInstanceIDs = Array(Set(rows.map(\.instanceID)))
         var instanceRowsByID: [Int64: Row] = [:]
         instanceRowsByID.reserveCapacity(uniqueInstanceIDs.count)

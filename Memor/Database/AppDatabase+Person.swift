@@ -454,22 +454,7 @@ extension AppDatabase {
         try dbQueue.write { db in
             let personTypeID = try Self.fetchPersonTypeID(db: db)
 
-            let fields = try TypeField.fetchAll(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        field_index AS fieldIndex,
-                        field_display_index AS fieldDisplayIndex,
-                        field_type AS fieldType
-                    FROM field
-                    WHERE type_id = ?
-                    ORDER BY field_index, id
-                    """,
-                arguments: [personTypeID]
-            )
+            let fields = try Self.fetchTypeFields(db: db, typeID: personTypeID)
             guard let sexField = fields.first(where: { $0.fieldType == .sex }) else {
                 throw DatabaseError(message: "The Person type is missing its Sex field.")
             }
@@ -478,11 +463,7 @@ extension AppDatabase {
             let personID: Int64
             let oldSex: String
             if let instanceID {
-                let typeID = try Int64.fetchOne(
-                    db,
-                    sql: "SELECT type_id FROM instance_id_type_id WHERE instance_id = ?",
-                    arguments: [instanceID]
-                )
+                let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID)
                 guard typeID == personTypeID else {
                     throw DatabaseError(message: "Instance \(instanceID) is not a Person.")
                 }
