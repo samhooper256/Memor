@@ -29,7 +29,6 @@ final class ManageOfficesWindowState: ObservableObject {
 struct ManageOfficesWindowView: View {
     let appDatabase: AppDatabase
     @EnvironmentObject private var windowState: ManageOfficesWindowState
-    @Environment(\.dismiss) private var dismiss
 
     @State private var offices: [OfficeSummary] = []
     @State private var searchText = ""
@@ -103,13 +102,7 @@ struct ManageOfficesWindowView: View {
             scheduleDescriptionSave()
         }
         .onDisappear { flushPendingDescriptionSave() }
-        .onExitCommand { dismiss() }
-        .background(
-            // Reliable Escape even when nothing holds focus.
-            Button("", action: { dismiss() })
-                .keyboardShortcut(.cancelAction)
-                .hidden()
-        )
+        .closesWindowOnEscape()
         .alert(
             "Delete office \u{201C}\(deleteTarget?.name ?? "")\u{201D}?",
             isPresented: $isDeleteConfirmationPresented

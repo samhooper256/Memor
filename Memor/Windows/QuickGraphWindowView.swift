@@ -58,7 +58,6 @@ struct QuickGraphWindowView: View {
     @EnvironmentObject private var shortcutSettings: ShortcutSettings
     @EnvironmentObject private var editInstanceWindowState: EditInstanceWindowState
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.dismiss) private var dismiss
     @ObservedObject private var graphSettings = GraphSettingsStore.shared
 
     @State private var settingsName = ""
@@ -80,13 +79,7 @@ struct QuickGraphWindowView: View {
                     handlers: [(.graphToggleInfoMode, { graphSettings.isInfoModeEnabled.toggle() })]
                 )
             }
-            .onExitCommand { dismiss() }
-            .background(
-                // Reliable Escape-to-close even while the web view is focused.
-                Button("", action: { dismiss() })
-                    .keyboardShortcut(.cancelAction)
-                    .hidden()
-            )
+            .closesWindowOnEscape()
             .task(id: windowState.request?.id) {
                 // task(id:) runs once the view is installed and again only
                 // when the request changes. (An onReceive of the @Published

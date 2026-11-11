@@ -135,49 +135,32 @@ private let mapElementSearchHelpComponents: [SearchHelpComponent] = [
 ]
 
 private struct SearchHelpContentView: View {
-    @Environment(\.dismiss) private var dismiss
-
     let heading: String
     let components: [SearchHelpComponent]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(heading)
-                    .font(.headline)
+        HelpWindowScaffold(title: heading, height: 460) {
+            Text("Separate components with spaces to combine them with AND. An empty search matches everything.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
-                Text("Separate components with spaces to combine them with AND. An empty search matches everything.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(components) { component in
+                    HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        component.syntaxText
+                            .font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(width: 130, alignment: .leading)
 
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(components) { component in
-                        HStack(alignment: .firstTextBaseline, spacing: 14) {
-                            component.syntaxText
-                                .font(.system(.body, design: .monospaced))
-                                .textSelection(.enabled)
-                                .frame(width: 130, alignment: .leading)
-
-                            Text(component.description)
-                                .font(.callout)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
+                        Text(component.description)
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(width: 460, height: 460)
-        .onExitCommand { dismiss() }
-        .background(
-            // Reliable Escape-to-close even when no control holds focus.
-            Button("", action: { dismiss() })
-                .keyboardShortcut(.cancelAction)
-                .hidden()
-        )
     }
 }
 

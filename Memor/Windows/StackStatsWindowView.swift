@@ -27,7 +27,6 @@ final class StackStatsWindowState: ObservableObject {
 struct StackStatsWindowView: View {
     let appDatabase: AppDatabase
     @EnvironmentObject private var windowState: StackStatsWindowState
-    @Environment(\.dismiss) private var dismiss
 
     @State private var counts: [DueDayCount] = []
     @State private var errorMessage: String?
@@ -61,13 +60,7 @@ struct StackStatsWindowView: View {
         .frame(minWidth: 560, minHeight: 420)
         .onAppear { reload() }
         .onChange(of: windowState.requestNonce) { _, _ in reload() }
-        .onExitCommand { dismiss() }
-        .background(
-            // Reliable Escape-to-close even when no control holds focus.
-            Button("", action: { dismiss() })
-                .keyboardShortcut(.cancelAction)
-                .hidden()
-        )
+        .closesWindowOnEscape()
     }
 
     private var forecastChart: some View {

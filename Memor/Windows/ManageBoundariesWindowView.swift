@@ -128,7 +128,6 @@ struct ManageBoundariesWindowView: View {
     let appDatabase: AppDatabase
     @EnvironmentObject private var windowState: ManageBoundariesWindowState
     @EnvironmentObject private var shortcutSettings: ShortcutSettings
-    @Environment(\.dismiss) private var dismiss
 
     @State private var sets: [BoundarySet] = []
     // Every set's boundaries (names only — no geometry), loaded up front so
@@ -249,13 +248,7 @@ struct ManageBoundariesWindowView: View {
         .onChange(of: windowState.requestNonce) { _, _ in
             reload()
         }
-        .onExitCommand { dismiss() }
-        .background(
-            // Reliable Escape even when nothing holds focus.
-            Button("", action: { dismiss() })
-                .keyboardShortcut(.cancelAction)
-                .hidden()
-        )
+        .closesWindowOnEscape()
         .fileImporter(
             isPresented: $isUploadPresented,
             allowedContentTypes: BoundaryUploader.allowedTypes,
