@@ -490,7 +490,8 @@ struct TypeDetailPageView: View {
             ("Parents", "Who are this person's parents?"),
             ("Adoptive Mother", "Who is this person's adoptive mother?"),
             ("Adoptive Father", "Who is this person's adoptive father?"),
-            ("Children", "Who are this person's children, grouped by partner?"),
+            ("Partners", "Who are this person's partners, and when?"),
+            ("Children","Who are this person's children, grouped by partner?"),
             ("Children with {partner}", "One query per listed partner."),
             ("Full Siblings", "Who shares both parents with this person?"),
         ]
