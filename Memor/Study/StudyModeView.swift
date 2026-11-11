@@ -101,7 +101,7 @@ struct StudyModeView: View {
 
     private static let ratingFlashCoordinateSpace = "study-rating-flash"
 
-    // Same colors as the rating buttons (projectedIntervals).
+    // Each rating's color: its button and its flash bar.
     private static func ratingColor(_ rating: StudyResponseRating) -> Color {
         switch rating {
         case .again: return .red
@@ -117,7 +117,7 @@ struct StudyModeView: View {
     // rating flash bar's placement relies on.
     private static let responseBarHeight: CGFloat = 84
 
-    private var projectedIntervals: [(title: String, label: String, color: Color, isClamped: Bool, rating: StudyResponseRating)] {
+    private var projectedIntervals: [(title: String, label: String, isClamped: Bool, rating: StudyResponseRating)] {
         guard let currentQuery else { return [] }
 
         let againKey = shortcutSettings.binding(for: .studyRatingAgain).displayString
@@ -140,28 +140,24 @@ struct StudyModeView: View {
             (
                 title: "Again (\(againKey))",
                 label: formatStudyInterval(againInterval),
-                color: .red,
                 isClamped: isAtMax(againInterval),
                 rating: .again
             ),
             (
                 title: "Hard (\(hardKey))",
                 label: formatStudyInterval(hardInterval),
-                color: .orange,
                 isClamped: isAtMax(hardInterval),
                 rating: .hard
             ),
             (
                 title: "Good (\(goodKey))",
                 label: formatStudyInterval(goodInterval),
-                color: .green,
                 isClamped: isAtMax(goodInterval),
                 rating: .good
             ),
             (
                 title: "Easy (\(easyKey))",
                 label: formatStudyInterval(easyInterval),
-                color: Color(red: 0.65, green: 0.86, blue: 0.65),
                 isClamped: isAtMax(easyInterval),
                 rating: .easy
             )
@@ -338,7 +334,7 @@ struct StudyModeView: View {
                             StudyResponseButton(
                                 title: item.title,
                                 intervalLabel: item.label,
-                                color: item.color,
+                                color: Self.ratingColor(item.rating),
                                 isClampedToMax: item.isClamped
                             ) {
                                 Task { await submit(item.rating) }
@@ -1043,29 +1039,27 @@ struct StudyModeView: View {
 }
 
 private struct StudyQueryHeaderBar: View {
-    let query: StudyQuery?
+    let query: StudyQuery
     let topDuePriority: (priority: Int, count: Int)?
 
     var body: some View {
         HStack(spacing: 0) {
-            if let query {
-                Text(query.typeName)
-                    .foregroundStyle(.blue)
+            Text(query.typeName)
+                .foregroundStyle(.blue)
 
-                Text(":")
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 4)
+            Text(":")
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 4)
 
-                if query.kind == .pointMap, let payload = query.pointMapPayload {
-                    Text(payload.instanceTitle)
-                        .foregroundStyle(Color(nsColor: .systemYellow))
-                } else if query.kind == .boundaryMap, let payload = query.boundaryMapPayload {
-                    Text(payload.instanceTitle)
-                        .foregroundStyle(Color(nsColor: .systemYellow))
-                } else {
-                    Text(query.queryTypeName)
-                        .foregroundStyle(Color(nsColor: .magenta))
-                }
+            if query.kind == .pointMap, let payload = query.pointMapPayload {
+                Text(payload.instanceTitle)
+                    .foregroundStyle(Color(nsColor: .systemYellow))
+            } else if query.kind == .boundaryMap, let payload = query.boundaryMapPayload {
+                Text(payload.instanceTitle)
+                    .foregroundStyle(Color(nsColor: .systemYellow))
+            } else {
+                Text(query.queryTypeName)
+                    .foregroundStyle(Color(nsColor: .magenta))
             }
 
             Spacer(minLength: 0)

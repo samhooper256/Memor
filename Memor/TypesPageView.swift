@@ -9,7 +9,6 @@ import AppKit
 import GRDB
 import SwiftUI
 import WebKit
-import WebKit
 
 struct TypesPageView: View {
     @Environment(\.openWindow) private var openWindow
@@ -18,7 +17,6 @@ struct TypesPageView: View {
     let appDatabase: AppDatabase
 
     @State private var selectedType: FlashcardType?
-    @State private var autoRenameTypeID: Int64?
     @State private var types: [FlashcardType] = []
     @State private var highlightedTypeID: Int64?
     @State private var searchText = ""
@@ -68,10 +66,6 @@ struct TypesPageView: View {
                 TypeDetailPageView(
                     type: selectedType,
                     appDatabase: appDatabase,
-                    shouldAutoPresentRenamePopover: autoRenameTypeID == selectedType.id,
-                    onAutoRenamePopoverPresented: {
-                        autoRenameTypeID = nil
-                    },
                     onBack: { self.selectedType = nil }
                 )
             } else {
@@ -210,7 +204,7 @@ struct TypesPageView: View {
                                     }
                                 }
                             }
-                            .popover(item: duplicationBinding(for: type), arrowEdge: .bottom) { source in
+                            .popover(item: scopedPopoverItem($duplicateSourceType, to: type), arrowEdge: .bottom) { source in
                                 duplicateTypePopover(source: source)
                             }
                             .id(type.id)
@@ -281,20 +275,6 @@ struct TypesPageView: View {
         .onAppear {
             isNewTypeNameFocused = true
         }
-    }
-
-    // Item-based presentation (see PickerPanelState note in CLAUDE.md), scoped
-    // per row: the shared duplicateSourceType maps to a non-nil item only on
-    // the row the menu was opened from, so the popover anchors to that row.
-    private func duplicationBinding(for type: FlashcardType) -> Binding<FlashcardType?> {
-        Binding(
-            get: { duplicateSourceType?.id == type.id ? duplicateSourceType : nil },
-            set: { newValue in
-                if newValue == nil && duplicateSourceType?.id == type.id {
-                    duplicateSourceType = nil
-                }
-            }
-        )
     }
 
     private func duplicateTypePopover(source: FlashcardType) -> some View {

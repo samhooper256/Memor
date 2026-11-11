@@ -45,8 +45,8 @@
 //
 //  50 starts over: every 1–49 element vanishes. Behind the number sits a
 //  grid (verticals and horizontals at one even interval) fading out in a
-//  circular vignette — at distance d from center the opacity is exactly
-//  max(0, 1 − d/r), r = half the badge's square bounding box, while the
+//  circular vignette — at distance d from center the opacity is
+//  max(0, 1 − (d/r)²), r = half the badge's square bounding box, while the
 //  color eases from a slightly darker purple at d = 0 to the standard
 //  magenta at d >= r — with a small rectangle cut out of the middle so the
 //  number sits on clear background.
@@ -406,9 +406,9 @@ struct StreakBadgeView: View {
 
     /// Streaks 50–100 (`remainder` = streak − 50, capped at 50): the number
     /// over a grid fading out in a circular vignette, then one star element
-    /// per streak past 50. The opacity law max(0, 1 − d/r) with r = half the
-    /// square bounding box's side IS a linear radial gradient from opaque at
-    /// the center to clear at r (clamped beyond), so the grid is stroked
+    /// per streak past 50. The opacity law max(0, 1 − (d/r)²), with r = half
+    /// the square bounding box's side, is sampled into gridGradient()'s
+    /// 17-stop radial gradient (clear from r outward), so the grid is stroked
     /// once with that shading; the same gradient carries the color from the
     /// darker center purple at d = 0 to the standard magenta at d >= r. The
     /// middle rectangle is inverse-clipped away so the number sits on clear

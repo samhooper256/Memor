@@ -636,12 +636,6 @@ private struct CollectionDetailPageView: View {
                 ?? collection.defaultPriority
             await loadInstances()
         }
-        .onChange(of: searchWindowState.latestCollectionMembershipChange) { _, change in
-            guard change?.collectionID == collection.id else { return }
-            Task {
-                await loadInstances()
-            }
-        }
         .onChange(of: searchWindowState.latestCollectionsDataChange) { _, _ in
             Task {
                 await loadInstances()

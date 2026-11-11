@@ -2,7 +2,8 @@
 //  GraphPageView.swift
 //  Memor
 //
-//  Graph page: search instances and render a force-directed node/edge graph.
+//  Graph page: search instances and render them as a node/edge graph in one
+//  of three layouts (Tree, Layered, Force).
 //
 
 import AppKit
@@ -591,9 +592,10 @@ struct GraphWebView: NSViewRepresentable {
         }
     }
 
-    // Force-directed graph with pan/zoom and hover tooltips. The layout is a
-    // Barnes–Hut force simulation run in time-sliced frames (see the script's
-    // "layout" block, which a scratch jsc harness can extract and exercise).
+    // The graph page: pan/zoom, hover tooltips and three layouts — Tree (the
+    // default), Layered and Force. The Force layout is a Barnes–Hut force
+    // simulation run in time-sliced frames (see the script's "layout" block,
+    // which a scratch jsc harness can extract and exercise).
     private static let graphHTML = """
         <!DOCTYPE html>
         <html>

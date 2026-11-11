@@ -244,11 +244,6 @@ struct CollectionInstanceSummary: Identifiable, Hashable {
     let isPerson: Bool
 }
 
-struct CollectionInstanceMembershipChange: Hashable {
-    let collectionID: Int64
-    let nonce: UUID
-}
-
 struct InstanceSearchSection: Identifiable, Hashable {
     let typeID: Int64
     let typeName: String

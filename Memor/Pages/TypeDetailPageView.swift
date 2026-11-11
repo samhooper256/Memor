@@ -12,8 +12,6 @@ import SwiftUI
 struct TypeDetailPageView: View {
     let type: FlashcardType
     let appDatabase: AppDatabase
-    let shouldAutoPresentRenamePopover: Bool
-    let onAutoRenamePopoverPresented: () -> Void
     let onBack: () -> Void
 
     @EnvironmentObject private var manageOfficesWindowState: ManageOfficesWindowState
@@ -63,7 +61,6 @@ struct TypeDetailPageView: View {
     @State private var isDuplicateQueryTypePopoverPresented = false
     @State private var duplicateQueryTypeName = ""
     @State private var queryTypePendingDeletion: QueryType?
-    @State private var hasAutoPresentedRenamePopover = false
 
     // Person only
     @State private var personResetOnConnectionChange = false
@@ -392,15 +389,6 @@ struct TypeDetailPageView: View {
         .onReceive(NotificationCenter.default.publisher(for: .memorDidChangeDatabase)) { _ in
             reloadCodeAfterExternalChange()
         }
-        .task(id: shouldAutoPresentRenamePopover) {
-            guard shouldAutoPresentRenamePopover, !hasAutoPresentedRenamePopover else { return }
-            hasAutoPresentedRenamePopover = true
-            renamedTypeName = displayedTypeName.isEmpty ? type.name : displayedTypeName
-            onAutoRenamePopoverPresented()
-            activeEditor = nil
-            NSApp.keyWindow?.makeFirstResponder(nil)
-            isRenameTypePopoverPresented = true
-        }
         .onChange(of: selectedQueryTypeID) { _, newValue in
             flushPendingHTMLSave()
             syncSelectedQueryTypeEditorState(selectedQueryTypeID: newValue)
@@ -457,28 +445,7 @@ struct TypeDetailPageView: View {
                 .font(.title3)
                 .fontWeight(.semibold)
 
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(personBuiltinQueryRows.enumerated()), id: \.offset) { index, row in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.0)
-                        Text(row.1)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-
-                    if index < personBuiltinQueryRows.count - 1 {
-                        Divider()
-                    }
-                }
-            }
-            .background(Color(NSColor.controlBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(Color.secondary.opacity(0.15), lineWidth: 1)
-            }
+            builtinQueryRowsCard(personBuiltinQueryRows)
 
             Text("Enabled per person in the instance editor. Answers are computed from the person's relationships and rendered with this type's CSS.")
                 .font(.caption)
@@ -529,34 +496,40 @@ struct TypeDetailPageView: View {
         ]
     }
 
+    /// The rounded list of (name, description) rows in the Person page's two
+    /// built-in query sections.
+    private func builtinQueryRowsCard(_ rows: [(String, String)]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.0)
+                    Text(row.1)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                if index < rows.count - 1 {
+                    Divider()
+                }
+            }
+        }
+        .background(Color(NSColor.controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Color.secondary.opacity(0.15), lineWidth: 1)
+        }
+    }
+
     private var personOfficeQueriesSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Built-in Office Queries")
                 .font(.title3)
                 .fontWeight(.semibold)
 
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(personOfficeQueryRows.enumerated()), id: \.offset) { index, row in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(row.0)
-                        Text(row.1)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-
-                    if index < personOfficeQueryRows.count - 1 {
-                        Divider()
-                    }
-                }
-            }
-            .background(Color(NSColor.controlBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(Color.secondary.opacity(0.15), lineWidth: 1)
-            }
+            builtinQueryRowsCard(personOfficeQueryRows)
 
             Text("Offices are managed via Edit Offices and assigned per person in the instance editor. The question HTML (Built-in Office Query Details, under Query Types) supports the {{@Office}}, {{@WhenBegan}}, {{@WhenEnded}}, and {{@Note}} tokens; the Built-in Office Query Answer Footer is injected below each answer's office list; answers are computed from the person's holdings and succession links.")
                 .font(.caption)
@@ -1389,7 +1362,7 @@ private struct FieldsSectionView: View {
     let fields: [TypeField]
     let onEditField: (TypeField) -> Void
     let onDeleteField: (TypeField) -> Void
-    var onReorder: (_ orderedIDs: [Int64]) -> Void = { _ in }
+    let onReorder: (_ orderedIDs: [Int64]) -> Void
 
     private static let coordinateSpaceName = "fieldsList"
 
@@ -1543,7 +1516,6 @@ private struct FieldsSectionView: View {
                 newIndex += 1
             }
         }
-        newIndex = min(max(newIndex, 0), others.count)
 
         var order = others
         order.insert(draggedID, at: newIndex)

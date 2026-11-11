@@ -309,19 +309,11 @@ struct QueryPreviewWindowView: View {
     }
 
     private func isEditInstanceWindowOpen() -> Bool {
-        NSApp.windows.contains { window in
-            // A minimized window still holds the editor's (possibly unsaved)
-            // content, so count it as open alongside visible windows.
-            (window.isVisible || window.isMiniaturized)
-                && (window.identifier?.rawValue == "edit-instance" || window.title == "Edit Instance")
-        }
+        isAppWindowOpen(id: "edit-instance", title: "Edit Instance")
     }
 
     private func isPreviewWindowVisible() -> Bool {
-        NSApp.windows.contains { window in
-            (window.isVisible || window.isMiniaturized)
-                && (window.identifier?.rawValue == "query-preview" || window.title == "Query Preview")
-        }
+        isAppWindowOpen(id: "query-preview", title: "Query Preview")
     }
 
     /// Plain left/right arrow -> instance link shortcuts. Returns true if the event was handled.

@@ -35,7 +35,6 @@ final class SearchWindowState: ObservableObject {
     @Published private(set) var requestedSearchText: String?
     @Published var persistedSearchText: String = ""
 
-    @Published private(set) var latestCollectionMembershipChange: CollectionInstanceMembershipChange?
     @Published private(set) var latestCollectionsDataChange = UUID()
     @Published private(set) var latestStacksDataChange = UUID()
 
@@ -69,14 +68,6 @@ final class SearchWindowState: ObservableObject {
         mode = .instances
         requestedSearchText = nil
         requestNonce = UUID()
-    }
-
-    func notifyCollectionMembershipChange(collectionID: Int64) {
-        latestCollectionMembershipChange = CollectionInstanceMembershipChange(
-            collectionID: collectionID,
-            nonce: UUID()
-        )
-        latestCollectionsDataChange = UUID()
     }
 
     func notifyCollectionsDataChange() {
@@ -579,8 +570,7 @@ struct SearchWindowView: View {
     private func modeChip(label: String, mode: SearchMode, color: Color) -> some View {
         let isSelected = windowState.mode == mode
         Button {
-            guard windowState.mode != mode else { return }
-            windowState.mode = mode
+            selectMode(mode)
         } label: {
             Text(label)
                 .font(.caption)
@@ -993,7 +983,7 @@ struct SearchWindowView: View {
                 try appDatabase.removeInstance(instanceID, fromCollectionID: collection.id)
                 instanceIDsInCollection.remove(instanceID)
             }
-            windowState.notifyCollectionMembershipChange(collectionID: collection.id)
+            windowState.notifyCollectionsDataChange()
             errorMessage = nil
         } catch {
             errorMessage = isMember

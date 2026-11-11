@@ -18,18 +18,23 @@
 import AppKit
 import SwiftUI
 
+/// Whether the app window with this scene id (or, failing that, this title)
+/// is open. A minimized window counts: it still holds its (possibly unsaved)
+/// content.
+func isAppWindowOpen(id: String, title: String) -> Bool {
+    NSApp.windows.contains { window in
+        (window.isVisible || window.isMiniaturized)
+            && (window.identifier?.rawValue == id || window.title == title)
+    }
+}
+
 final class MemorAppDelegate: NSObject, NSApplicationDelegate {
     /// The Add Instance window's tabs; MemorApp sets it at launch.
     weak var addInstanceWindowState: AddInstanceWindowState?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let dirtyTabCount = addInstanceWindowState?.drafts.filter(\.isDirty).count ?? 0
-        // The same window test as QueryPreviewWindowView.isEditInstanceWindowOpen:
-        // a minimized window still holds the edit.
-        let isEditWindowOpen = NSApp.windows.contains { window in
-            (window.isVisible || window.isMiniaturized)
-                && (window.identifier?.rawValue == "edit-instance" || window.title == "Edit Instance")
-        }
+        let isEditWindowOpen = isAppWindowOpen(id: "edit-instance", title: "Edit Instance")
         guard dirtyTabCount > 0 || isEditWindowOpen else { return .terminateNow }
 
         var reasons: [String] = []
