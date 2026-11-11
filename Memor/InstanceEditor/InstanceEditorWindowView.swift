@@ -95,7 +95,6 @@ struct InstanceEditorWindowView: View {
     @State private var autoEditPointSettleNonce = UUID()
     @StateObject private var movePointsPickerController = PickerPanelController()
     @State private var isBoundaryPickerPresented = false
-    @State private var isIDCopyButtonHovered = false
     // Keyboard cursor over the Query Types checklist (nil = inactive). Driven
     // by the Highlight Query Types shortcut + arrows/Return, like the
     // Collections checklist's search-field navigation.
@@ -395,21 +394,7 @@ struct InstanceEditorWindowView: View {
                             .font(.system(.body, design: .monospaced))
                             .textSelection(.enabled)
 
-                        Button {
-                            copyInstanceIDToClipboard(loadedInstanceID)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                                .padding(8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .fill(isIDCopyButtonHovered ? Color.secondary.opacity(0.18) : Color.clear)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("Copy ID")
-                        .onHover { hovering in
-                            isIDCopyButtonHovered = hovering
-                        }
+                        CopyIDButton(id: loadedInstanceID)
                     }
                 }
             }
@@ -3212,12 +3197,6 @@ struct InstanceEditorWindowView: View {
               // toggling it here would write a bogus sticky row.
               draft.fields.contains(where: { $0.id == fieldID }) else { return }
         toggleSticky(typeID: selectedTypeID, fieldID: fieldID)
-    }
-
-    private func copyInstanceIDToClipboard(_ instanceID: Int64) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(String(instanceID), forType: .string)
     }
 
     private func copyInstanceLinkToClipboard() {

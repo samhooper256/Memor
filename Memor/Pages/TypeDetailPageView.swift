@@ -41,7 +41,6 @@ struct TypeDetailPageView: View {
     @State private var errorMessage: String?
     @State private var previewHTML = ""
     @State private var previewErrorMessage: String?
-    @State private var isIDCopyButtonHovered = false
     // The preview hosts a WKWebView, whose synchronous creation (~hundreds of ms
     // the first time) would otherwise block the navigation into this page. Mount
     // it one runloop after the page's first paint so the transition feels instant.
@@ -146,23 +145,7 @@ struct TypeDetailPageView: View {
             .font(.system(.body, design: .monospaced))
             .textSelection(.enabled)
 
-        Button {
-            let pasteboard = NSPasteboard.general
-            pasteboard.clearContents()
-            pasteboard.setString(String(type.id), forType: .string)
-        } label: {
-            Image(systemName: "doc.on.doc")
-                .padding(8)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(isIDCopyButtonHovered ? Color.secondary.opacity(0.18) : Color.clear)
-                )
-        }
-        .buttonStyle(.plain)
-        .help("Copy ID")
-        .onHover { hovering in
-            isIDCopyButtonHovered = hovering
-        }
+        CopyIDButton(id: type.id)
     }
 
     private var builtinTypeBody: some View {

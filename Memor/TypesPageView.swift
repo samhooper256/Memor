@@ -423,8 +423,6 @@ private struct TypeRowView: View {
     let onDelete: () -> Void
 
     @State private var isHovered = false
-    @State private var isDeleteButtonHovered = false
-    @State private var isIDCopyButtonHovered = false
 
     private var instanceCountText: String {
         let noun = type.instanceCount == 1 ? "instance" : "instances"
@@ -475,19 +473,7 @@ private struct TypeRowView: View {
                 if isHovered {
                     HStack(spacing: 2) {
                         if !type.isBuiltin {
-                            Button(action: onDelete) {
-                                Image(systemName: "trash")
-                                    .foregroundStyle(.red)
-                                    .padding(8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .fill(isDeleteButtonHovered ? Color.red.opacity(0.14) : Color.clear)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .onHover { hovering in
-                                isDeleteButtonHovered = hovering
-                            }
+                            HoverIconButton(systemName: "trash", tint: .red, action: onDelete)
                         }
 
                         Text("ID: \(type.id)")
@@ -495,24 +481,8 @@ private struct TypeRowView: View {
                             .textSelection(.enabled)
                             .padding(.leading, 6)
 
-                        Button {
-                            let pasteboard = NSPasteboard.general
-                            pasteboard.clearContents()
-                            pasteboard.setString(String(type.id), forType: .string)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
-                                .padding(8)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .fill(isIDCopyButtonHovered ? Color.secondary.opacity(0.18) : Color.clear)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("Copy ID")
-                        .padding(.leading, 4)
-                        .onHover { hovering in
-                            isIDCopyButtonHovered = hovering
-                        }
+                        CopyIDButton(id: type.id)
+                            .padding(.leading, 4)
                     }
                     .padding(8)
                 }
@@ -529,8 +499,6 @@ private struct TypeRowView: View {
                 isHovered = true
             case .ended:
                 isHovered = false
-                isDeleteButtonHovered = false
-                isIDCopyButtonHovered = false
             }
         }
     }

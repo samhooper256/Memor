@@ -337,27 +337,15 @@ private struct StackRowView: View {
     let onTogglePin: () -> Void
 
     @State private var isHovered = false
-    @State private var isPinButtonHovered = false
-    @State private var isEditButtonHovered = false
-    @State private var isStatsButtonHovered = false
-    @State private var isSearchButtonHovered = false
-    @State private var isDeleteButtonHovered = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            Button(action: onTogglePin) {
-                Image(systemName: stack.isPinned ? "pin.fill" : "pin")
-                    .foregroundStyle(stack.isPinned ? Color.blue : Color.secondary)
-                    .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(isPinButtonHovered ? Color.blue.opacity(0.14) : Color.clear)
-                    )
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                isPinButtonHovered = hovering
-            }
+            HoverIconButton(
+                systemName: stack.isPinned ? "pin.fill" : "pin",
+                tint: .blue,
+                glyphColor: stack.isPinned ? Color.blue : Color.secondary,
+                action: onTogglePin
+            )
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(stack.name)
@@ -375,61 +363,10 @@ private struct StackRowView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 2) {
-                Button(action: onEdit) {
-                    Image(systemName: "pencil")
-                        .foregroundStyle(.blue)
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(isEditButtonHovered ? Color.blue.opacity(0.14) : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    isEditButtonHovered = hovering
-                }
-
-                Button(action: onStats) {
-                    Image(systemName: "chart.bar")
-                        .foregroundStyle(.blue)
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(isStatsButtonHovered ? Color.blue.opacity(0.14) : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    isStatsButtonHovered = hovering
-                }
-
-                Button(action: onSearch) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.blue)
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(isSearchButtonHovered ? Color.blue.opacity(0.14) : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    isSearchButtonHovered = hovering
-                }
-
-                Button(action: onDelete) {
-                    Image(systemName: "trash")
-                        .foregroundStyle(.red)
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(isDeleteButtonHovered ? Color.red.opacity(0.14) : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    isDeleteButtonHovered = hovering
-                }
+                HoverIconButton(systemName: "pencil", tint: .blue, action: onEdit)
+                HoverIconButton(systemName: "chart.bar", tint: .blue, action: onStats)
+                HoverIconButton(systemName: "magnifyingglass", tint: .blue, action: onSearch)
+                HoverIconButton(systemName: "trash", tint: .red, action: onDelete)
             }
             .opacity(isHovered ? 1 : 0)
 

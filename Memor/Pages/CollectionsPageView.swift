@@ -408,7 +408,6 @@ private struct CollectionDetailPageView: View {
     @State private var isRenamePopoverPresented = false
     @State private var renamedCollectionName: String = ""
     @State private var displayedName: String
-    @State private var isIDCopyButtonHovered = false
     @State private var pendingRemovalInstanceIDs: [Int64] = []
     @State private var isRemovalConfirmationPresented = false
     @State private var pendingDeletionInstanceIDs: [Int64] = []
@@ -504,23 +503,7 @@ private struct CollectionDetailPageView: View {
                         .font(.system(.body, design: .monospaced))
                         .textSelection(.enabled)
 
-                    Button {
-                        let pasteboard = NSPasteboard.general
-                        pasteboard.clearContents()
-                        pasteboard.setString(String(collection.id), forType: .string)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                            .padding(8)
-                            .background(
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(isIDCopyButtonHovered ? Color.secondary.opacity(0.18) : Color.clear)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("Copy ID")
-                    .onHover { hovering in
-                        isIDCopyButtonHovered = hovering
-                    }
+                    CopyIDButton(id: collection.id)
                 }
                 .frame(maxWidth: .infinity)
 
@@ -823,8 +806,6 @@ private struct CollectionRowView: View {
     let onDelete: () -> Void
 
     @State private var isHovered = false
-    @State private var isDeleteButtonHovered = false
-    @State private var isCopyButtonHovered = false
 
     private var instanceCountText: String {
         let count = collection.instanceCount
@@ -852,43 +833,15 @@ private struct CollectionRowView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 2) {
-                Button(action: onDelete) {
-                    Image(systemName: "trash")
-                        .foregroundStyle(.red)
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(isDeleteButtonHovered ? Color.red.opacity(0.14) : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    isDeleteButtonHovered = hovering
-                }
+                HoverIconButton(systemName: "trash", tint: .red, action: onDelete)
 
                 Text("ID: \(collection.id)")
                     .font(.system(.body, design: .monospaced))
                     .textSelection(.enabled)
                     .padding(.leading, 6)
 
-                Button {
-                    let pasteboard = NSPasteboard.general
-                    pasteboard.clearContents()
-                    pasteboard.setString(String(collection.id), forType: .string)
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .padding(8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(isCopyButtonHovered ? Color.secondary.opacity(0.18) : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
-                .help("Copy ID")
-                .padding(.leading, 4)
-                .onHover { hovering in
-                    isCopyButtonHovered = hovering
-                }
+                CopyIDButton(id: collection.id)
+                    .padding(.leading, 4)
             }
             .opacity(isHovered ? 1 : 0)
         }
