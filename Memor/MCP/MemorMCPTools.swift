@@ -2127,17 +2127,20 @@ enum MemorMCPTools {
 
     /// Validates a built-in Person query item's discriminator shape:
     /// partnership_id exactly for children_with, office_id exactly for office.
+    /// `label` ("queries[3]") prefixes the message; a caller that already
+    /// prefixes every error it rethrows passes none.
     private static func validatePersonKindShape(
         kind: PersonQueryKind,
         partnershipID: Int64?,
         officeID: Int64?,
-        label: String
+        label: String? = nil
     ) throws {
+        let prefix = label.map { "\($0): " } ?? ""
         if (kind == .childrenWith) != (partnershipID != nil) {
-            throw MemorMCPToolError(message: "\(label): partnership_id is required exactly for person_kind `children_with`.")
+            throw MemorMCPToolError(message: "\(prefix)partnership_id is required exactly for person_kind `children_with`.")
         }
         if (kind == .office) != (officeID != nil) {
-            throw MemorMCPToolError(message: "\(label): office_id is required exactly for person_kind `office`.")
+            throw MemorMCPToolError(message: "\(prefix)office_id is required exactly for person_kind `office`.")
         }
     }
 
@@ -2342,7 +2345,8 @@ enum MemorMCPTools {
                         }
                         let partnershipID = try item.optionalInt64("partnership_id")
                         let officeID = try item.optionalInt64("office_id")
-                        try validatePersonKindShape(kind: kind, partnershipID: partnershipID, officeID: officeID, label: label)
+                        // No label: the catch below prefixes it.
+                        try validatePersonKindShape(kind: kind, partnershipID: partnershipID, officeID: officeID)
                         targets.append(QueryTarget(
                             instanceID: instanceID,
                             queryTypeID: 0,
