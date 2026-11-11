@@ -3259,12 +3259,17 @@ struct InstanceEditorWindowView: View {
         openDraftPreview(.queryType(queryTypeID))
     }
 
-    private func previewTopmostCheckedQueryType() {
+    /// Returns false when the key isn't this action's to take: the map editors
+    /// have no query types to preview, and their Add Point / Add Boundary
+    /// shortcut shares the default ⌘P.
+    private func previewTopmostCheckedQueryType() -> Bool {
+        guard !isPointMapSelected, !isBoundaryMapSelected else { return false }
         let displayedQueryTypes = draft.queryTypes.sorted { $0.id < $1.id }
         guard let topmost = displayedQueryTypes.first(where: { draft.selectedQueryTypeIDs.contains($0.id) }) else {
-            return
+            return true
         }
         openPreview(queryTypeID: topmost.id)
+        return true
     }
 
     private func wrapFocusedSelection(openTag: String, closeTag: String) {
@@ -3791,7 +3796,8 @@ struct InstanceEditorWindowView: View {
 
 private struct EditorPreviewShortcutHandler: NSViewRepresentable {
     let shortcutSettings: ShortcutSettings
-    let onPreviewTopQuery: () -> Void
+    /// Returns whether it took the key (false passes the event on).
+    let onPreviewTopQuery: () -> Bool
 
     func makeNSView(context: Context) -> KeyHandlingView {
         let view = KeyHandlingView()
@@ -3807,7 +3813,7 @@ private struct EditorPreviewShortcutHandler: NSViewRepresentable {
 
     final class KeyHandlingView: NSView {
         var shortcutSettings: ShortcutSettings?
-        var onPreviewTopQuery: (() -> Void)?
+        var onPreviewTopQuery: (() -> Bool)?
 
         private var monitor: Any?
 
@@ -3833,8 +3839,8 @@ private struct EditorPreviewShortcutHandler: NSViewRepresentable {
                     return event
                 }
 
-                if settings.binding(for: .editorPreviewTopQueryType).matches(event) {
-                    self.onPreviewTopQuery?()
+                if settings.binding(for: .editorPreviewTopQueryType).matches(event),
+                   self.onPreviewTopQuery?() == true {
                     return nil
                 }
 
@@ -4024,11 +4030,15 @@ private struct PointMapShortcutKeyHandler: NSViewRepresentable {
                     return event
                 }
 
-                if event.window?.firstResponder is NSText {
+                // A binding without ⌘/⌃ (the old default was a bare A) is
+                // ordinary typing while a text view has focus.
+                let binding = settings.binding(for: .editorPointMapAddQuery)
+                let isChord = !binding.swiftUIModifiers.isDisjoint(with: [.command, .control])
+                if !isChord, event.window?.firstResponder is NSText {
                     return event
                 }
 
-                if settings.binding(for: .editorPointMapAddQuery).matches(event) {
+                if binding.matches(event) {
                     self.onAddQuery?()
                     return nil
                 }

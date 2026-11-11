@@ -278,6 +278,7 @@ navigates to the linked instance).
 | Study — Set Instance Priority (post-reveal; Object and Person queries, not maps: the editor's priority popup centered over the study view, opened on the instance's own priority — 1–9/0 pick, ↑/↓ + Return, Escape or ⌘/ again closes, while Study's other keys stand down; picking writes the instance priority and reloads the pools, dropping the pending undo like any live refresh) | ⌘/ |
 | Instance editor — Insert Image or Audio (images or .mp3; inserts `<img>` / `<audio controls>`) | ⌘O |
 | Instance editor — Save | ⌘S |
+| Instance editor — PointMap/BoundaryMap Add Point / Add Boundary ("PointMap — Add Query"; works while a text field has focus because the default is a ⌘ chord — a rebinding without ⌘/⌃ stands down there. Shares ⌘P with Preview Topmost Query, whose monitor passes the key on in the map editors) | ⌘P |
 | Instance editor — Highlight Query Types (then ↑/↓ move w/ wrap through the user query types and, for a Person, the built-in checklist's rows — relationship kinds, "Children with…", offices, All Offices; Return toggles the highlighted row) | ⌘E |
 | Instance editor — Open Priority Menu (drops the instance priority badge's list down with the current value highlighted; ↑/↓ move with wraparound — highest first, so ↑ raises — Return picks the highlight, 1–9 pick that priority and 0 picks 10, Escape closes, ⌘/ again closes) | ⌘/ |
 | Types page — Save current editor | ⌘S |

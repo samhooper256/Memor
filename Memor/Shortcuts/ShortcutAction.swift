@@ -199,11 +199,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .studyEditType: return KeyBinding(key: "T", modifiers: [.command, .shift])
         case .studyDuplicateInstance: return KeyBinding(key: "D", modifiers: .command)
         // Plays the first <audio> on the shown query page. Also matched by the Query Preview
-        // window's monitor (like .studyEditInstance). Shares bare A with .editorPointMapAddQuery
-        // on purpose: both monitors are window-scoped and never coexist in one window — the same
-        // precedent as the ⌘S / ⌘⇧T / ⌘D cross-category duplicates. Settings' "Reassign" cannot
-        // separate two actions whose DEFAULT is the contested key (it resets the other to its
-        // default, which is A again) — a pre-existing quirk of the conflict resolver.
+        // window's monitor (like .studyEditInstance).
         case .studyPlayAudio: return KeyBinding(key: "A")
         case .studyQuickGraph: return KeyBinding(key: "G", modifiers: .command)
         // The editor's priority popup, centered over the study view, for the
@@ -223,7 +219,10 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .editorCopyLink: return KeyBinding(key: "K", modifiers: [.command, .shift])
         case .editorPickType: return KeyBinding(key: "T", modifiers: [.command, .shift])
         case .editorOpenHyperlinkSearch: return KeyBinding(key: "L", modifiers: .command)
-        case .editorPointMapAddQuery: return KeyBinding(key: "A")
+        // Add Point / Add Boundary in the map editors (bare A until Nov 2026). Shares ⌘P
+        // with .editorPreviewTopQueryType on purpose: that one stands down in the map
+        // editors (nothing to preview there), so the two never apply to the same editor.
+        case .editorPointMapAddQuery: return KeyBinding(key: "P", modifiers: .command)
         case .editorPreviewTopQueryType: return KeyBinding(key: "P", modifiers: .command)
         case .editorFocusCollectionSearch: return KeyBinding(key: "D", modifiers: .command)
         case .editorHighlightQueryTypes: return KeyBinding(key: "E", modifiers: .command)
