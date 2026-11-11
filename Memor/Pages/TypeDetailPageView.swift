@@ -1285,7 +1285,9 @@ struct TypeDetailPageView: View {
                     name: trimmedFieldName,
                     fieldIndex: existingField.fieldIndex,
                     fieldDisplayIndex: existingField.fieldDisplayIndex,
-                    isPrimary: existingField.isPrimary
+                    isPrimary: existingField.isPrimary,
+                    fieldType: existingField.fieldType,
+                    isProtected: existingField.isProtected
                 )
             }
             fieldPendingRename = nil
