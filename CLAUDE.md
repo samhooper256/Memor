@@ -266,6 +266,7 @@ navigates to the linked instance).
 | Graph tab — Open Graph Settings (the gear's window; works while a search box has focus) | ⌘S |
 | Graph tab — Toggle Info Mode (every node shows its label beside it; session-only — never persisted, never in a preset; also the Display checkbox in Graph Settings) | ⌘I |
 | Search — switch mode (Instances / Queries / Points & Boundaries) | Shift+Tab |
+| Search — jump to Instances / Queries / Points & Boundaries mode (hard-coded in `SearchWindowKeyHandler`, not a `ShortcutAction`, like the Add Instance window's ⌘1–⌘9; consumed there, so the main window's Go to Tab commands don't run while the Search window is key; locked like Shift+Tab while adding to a collection) | ⌘1 / ⌘2 / ⌘3 |
 | Settings | ⌘, |
 | Study — reveal / Good | Space |
 | Study — Again / Hard / Good / Easy | 1 / 2 / 3 / 4 |

@@ -383,7 +383,11 @@ struct SearchWindowView: View {
             }
         }
         .frame(minWidth: 560, minHeight: 520)
-        .background(SearchWindowKeyHandler(onBacktab: { cycleMode() }, onEscape: { dismiss() }))
+        .background(SearchWindowKeyHandler(
+            onBacktab: { cycleMode() },
+            onSelectMode: { selectMode($0) },
+            onEscape: { dismiss() }
+        ))
         .background {
             FindShortcutKeyHandler(shortcutSettings: shortcutSettings) {
                 searchFocusCaret = .keep
@@ -563,7 +567,7 @@ struct SearchWindowView: View {
             modeChip(label: "Queries", mode: .queries, color: Color(nsColor: .magenta))
             modeChip(label: "Points & Boundaries", mode: .pointsAndBoundaries, color: .yellow)
 
-            Text("(Shift+Tab)")
+            Text("(Shift+Tab, ⌘1–⌘3)")
                 .font(.caption)
                 .foregroundStyle(.gray)
 
@@ -876,6 +880,12 @@ struct SearchWindowView: View {
     private func cycleMode() {
         guard collectionInAddMode == nil else { return }
         windowState.mode = windowState.mode.next
+    }
+
+    /// ⌘1/⌘2/⌘3: jump straight to a mode (same add-to-collection lock as cycling).
+    private func selectMode(_ mode: SearchMode) {
+        guard collectionInAddMode == nil, windowState.mode != mode else { return }
+        windowState.mode = mode
     }
 
     private func clearSelections() {
@@ -1224,30 +1234,37 @@ private struct MapElementSearchRowView: View {
     }
 }
 
-/// Captures Shift+Tab (cycle search modes) and Escape (close the window) at the
-/// window level, so both work regardless of whether focus is in the search
+/// Captures Shift+Tab (cycle search modes), ⌘1/⌘2/⌘3 (jump to Instances /
+/// Queries / Points & Boundaries — non-customizable, like the Add Instance
+/// window's ⌘1–⌘9; consumed here, so the main window's Go to Tab commands
+/// don't also run) and Escape (close the window) at the window level, so
+/// they work regardless of whether focus is in the search
 /// field or the results list. Escape can't rely on .onExitCommand alone here:
 /// the search field's NSTextView consumes Escape (as complete:) before the
 /// cancel action reaches SwiftUI. Popovers, alert sheets, and the collection
 /// picker panel are separate key windows, so their Escape handling is untouched.
 private struct SearchWindowKeyHandler: NSViewRepresentable {
     let onBacktab: () -> Void
+    let onSelectMode: (SearchMode) -> Void
     let onEscape: () -> Void
 
     func makeNSView(context: Context) -> NSView {
         let view = MonitorView()
         view.onBacktab = onBacktab
+        view.onSelectMode = onSelectMode
         view.onEscape = onEscape
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         (nsView as? MonitorView)?.onBacktab = onBacktab
+        (nsView as? MonitorView)?.onSelectMode = onSelectMode
         (nsView as? MonitorView)?.onEscape = onEscape
     }
 
     final class MonitorView: NSView {
         var onBacktab: (() -> Void)?
+        var onSelectMode: ((SearchMode) -> Void)?
         var onEscape: (() -> Void)?
         private var monitor: Any?
 
@@ -1260,6 +1277,23 @@ private struct SearchWindowKeyHandler: NSViewRepresentable {
                     if event.keyCode == 48, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift {
                         self.onBacktab?()
                         return nil
+                    }
+                    // ⌘1/⌘2/⌘3 by character, so the keypad and any layout's
+                    // digit row work (the keypad adds .numericPad).
+                    let modifiers = event.modifierFlags
+                        .intersection(.deviceIndependentFlagsMask)
+                        .subtracting([.numericPad, .capsLock])
+                    if modifiers == .command, !event.isARepeat {
+                        let mode: SearchMode? = switch event.charactersIgnoringModifiers {
+                        case "1": .instances
+                        case "2": .queries
+                        case "3": .pointsAndBoundaries
+                        default: nil
+                        }
+                        if let mode {
+                            self.onSelectMode?(mode)
+                            return nil
+                        }
                     }
                     if event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}" {
                         // An open completion popup claims Escape (this monitor
