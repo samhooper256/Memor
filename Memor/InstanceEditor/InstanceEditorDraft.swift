@@ -279,8 +279,8 @@ final class InstanceEditorDraft: ObservableObject, Identifiable {
             .store(in: &cancellables)
     }
 
-    /// Whether closing this draft would lose data the user typed. Port of the
-    /// editor's former `shouldConfirmDiscard()` (add-mode dirtiness).
+    /// Whether closing this draft would lose data the user typed (add-mode
+    /// dirtiness).
     var isDirty: Bool {
         if selectedTypeIsPointMap {
             return !pointMapNewPoints.isEmpty

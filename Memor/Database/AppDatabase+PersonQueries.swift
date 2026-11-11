@@ -1321,7 +1321,7 @@ extension AppDatabase {
     /// else N/A). The person appears in the list styled as .person-self —
     /// force-included when `personID` is set, because a DRAFT's slots may not
     /// be materialized in person_parent yet; for an unsaved person (nil
-    /// `personID`) `selfPlaceholderHTML` supplies their line instead. Order:
+    /// `personID`) `selfName` supplies their line instead. Order:
     /// the parents' shared partnership children order for members grouped
     /// there, then the mother's/father's ungrouped order, then id.
     /// `selfName` (draft previews) overrides the edited person's saved name
