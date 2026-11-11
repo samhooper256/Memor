@@ -331,7 +331,7 @@ extension AppDatabase {
             case .some(true):
                 try collect(fromClause: boundaryMapFrom, srsAlias: "bq", matchSQL: "1", matchArguments: StatementArguments())
             case .none:
-                let condition = makeBoundaryMapSearchConditions(expression: expression, attachmentAlias: "bq", instanceAlias: "bi", boundaryAlias: "b", directionalAlias: "bq", includeBoundaryName: true)
+                let condition = makeBoundaryMapSearchConditions(expression: expression, instanceAlias: "bi", boundaryAlias: "b", directionalAlias: "bq", includeBoundaryName: true)
                 try collect(fromClause: boundaryMapFrom, srsAlias: "bq", matchSQL: condition.sql, matchArguments: condition.arguments)
             }
 
@@ -523,7 +523,6 @@ extension AppDatabase {
             case .none:
                 let condition = makeBoundaryMapSearchConditions(
                     expression: expression,
-                    attachmentAlias: "bq",
                     instanceAlias: "bi",
                     boundaryAlias: "b",
                     directionalAlias: "bq",

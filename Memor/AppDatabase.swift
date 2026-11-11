@@ -1912,7 +1912,6 @@ struct AppDatabase {
             // Boundaries
             let boundaryConditions = makeBoundaryMapSearchConditions(
                 expression: parsedQuery.expression,
-                attachmentAlias: "bq",
                 instanceAlias: "bi",
                 boundaryAlias: "b",
                 directionalAlias: nil,
@@ -2112,7 +2111,6 @@ struct AppDatabase {
 
             let boundaryMapConditions = makeBoundaryMapSearchConditions(
                 expression: parsedQuery.expression,
-                attachmentAlias: "bq",
                 instanceAlias: "bi",
                 boundaryAlias: "b",
                 directionalAlias: "boundarymap_query",
@@ -5529,31 +5527,68 @@ struct AppDatabase {
         let title: String
     }
 
-    // `directionalAlias` is non-nil when the scanned rows are directional query
-    // rows and names the alias exposing `is_reverse`; it is nil when scanning
-    // instances or map elements, where `qt:` instead compiles to an enablement
-    // EXISTS (`qt:` is parse-rejected in element search, so the nil case only
-    // matters for instance search).
-    nonisolated private func makePointMapSearchCondition(
+    // What differs between the PointMap and BoundaryMap search conditions: the
+    // family's type name and the tables its queries hang off.
+    nonisolated private struct MapSearchFamily {
+        let typeName: String
+        let queryTable: String
+        let elementTable: String
+        let elementIDColumn: String
+
+        static let pointMap = MapSearchFamily(
+            typeName: POINTMAP_TYPE_NAME,
+            queryTable: "pointmap_query",
+            elementTable: "pointmap_point",
+            elementIDColumn: "point_id"
+        )
+        static let boundaryMap = MapSearchFamily(
+            typeName: BOUNDARYMAP_TYPE_NAME,
+            queryTable: "boundarymap_query",
+            elementTable: "boundarymap_attachment",
+            elementIDColumn: "attachment_id"
+        )
+    }
+
+    // One search expression compiled against a map family's rows — the body
+    // behind makePointMapSearchConditions / makeBoundaryMapSearchConditions.
+    // `elementNameColumn` is the point/boundary name column a literal matches
+    // besides the instance title (nil = the title only). `directionalAlias` is
+    // non-nil when the scanned rows are directional query rows and names the
+    // alias exposing `is_reverse`; it is nil when scanning instances or map
+    // elements, where `qt:` instead compiles to an enablement EXISTS (`qt:` is
+    // parse-rejected in element search, so the nil case only matters for
+    // instance search).
+    nonisolated private func makeMapSearchCondition(
         _ expression: SearchExpression,
-        pointAlias: String,
+        family: MapSearchFamily,
+        elementNameColumn: String?,
         instanceAlias: String,
-        directionalAlias: String?,
-        includePointName: Bool
+        directionalAlias: String?
     ) -> (sql: String, arguments: StatementArguments) {
+        func condition(_ expression: SearchExpression) -> (sql: String, arguments: StatementArguments) {
+            makeMapSearchCondition(
+                expression,
+                family: family,
+                elementNameColumn: elementNameColumn,
+                instanceAlias: instanceAlias,
+                directionalAlias: directionalAlias
+            )
+        }
+
         switch expression {
         case .literal(let literal, let caseSensitive):
-            let columns = includePointName
-                ? ["\(pointAlias).name", "\(instanceAlias).title"]
-                : ["\(instanceAlias).title"]
+            var columns = ["\(instanceAlias).title"]
+            if let elementNameColumn {
+                columns.insert(elementNameColumn, at: 0)
+            }
             return Self.literalMatchCondition(columns: columns, literal: literal, caseSensitive: caseSensitive)
         case .type(let searchedTypeName):
             var arguments = StatementArguments()
-            arguments += [POINTMAP_TYPE_NAME, searchedTypeName]
+            arguments += [family.typeName, searchedTypeName]
             return ("? = ? COLLATE NOCASE", arguments)
         case .typeID(let searchedTypeID):
             var arguments = StatementArguments()
-            arguments += [searchedTypeID, POINTMAP_TYPE_NAME]
+            arguments += [searchedTypeID, family.typeName]
             return (Self.mapTypeIDCompareSQL, arguments)
         case .collection(let collectionName):
             var arguments = StatementArguments()
@@ -5590,65 +5625,61 @@ struct AppDatabase {
             arguments += [instanceID]
             return ("\(instanceAlias).instance_id = ?", arguments)
         case .noQueries:
-            // A PointMap instance's queries are its points; a point counts only
-            // while it has at least one direction enabled.
+            // A map instance's queries are its points' / attachments' query
+            // rows; one exists only while that direction is enabled.
             return (
                 """
                 NOT EXISTS (
                     SELECT 1
-                    FROM pointmap_query
-                    JOIN pointmap_point ON pointmap_point.id = pointmap_query.point_id
-                    WHERE pointmap_point.instance_id = \(instanceAlias).instance_id
+                    FROM \(family.queryTable)
+                    JOIN \(family.elementTable) ON \(family.elementTable).id = \(family.queryTable).\(family.elementIDColumn)
+                    WHERE \(family.elementTable).instance_id = \(instanceAlias).instance_id
                 )
                 """,
                 StatementArguments()
             )
         case .new:
-            // :new is standard-query-only; exclude all PointMap rows.
+            // :new is standard-query-only; exclude all map rows.
             return ("0", StatementArguments())
         case .office:
-            // Office holdings are Person-only; no PointMap row can match.
+            // Office holdings are Person-only; no map row can match.
             return ("0", StatementArguments())
         case .queryType(let searchedTypeName, let searchedQueryTypeName):
             var typeCompareArguments = StatementArguments()
-            typeCompareArguments += [POINTMAP_TYPE_NAME, searchedTypeName]
+            typeCompareArguments += [family.typeName, searchedTypeName]
             return Self.makeMapQueryTypeCondition(
                 typeCompareSQL: "? = ? COLLATE NOCASE",
                 typeCompareArguments: typeCompareArguments,
                 searchedQueryTypeName: searchedQueryTypeName,
-                queryTable: "pointmap_query",
-                elementTable: "pointmap_point",
-                elementIDColumn: "point_id",
+                family: family,
                 instanceAlias: instanceAlias,
                 directionalAlias: directionalAlias
             )
         case .queryTypeID(let searchedTypeID, let searchedQueryTypeName):
             var typeCompareArguments = StatementArguments()
-            typeCompareArguments += [searchedTypeID, POINTMAP_TYPE_NAME]
+            typeCompareArguments += [searchedTypeID, family.typeName]
             return Self.makeMapQueryTypeCondition(
                 typeCompareSQL: Self.mapTypeIDCompareSQL,
                 typeCompareArguments: typeCompareArguments,
                 searchedQueryTypeName: searchedQueryTypeName,
-                queryTable: "pointmap_query",
-                elementTable: "pointmap_point",
-                elementIDColumn: "point_id",
+                family: family,
                 instanceAlias: instanceAlias,
                 directionalAlias: directionalAlias
             )
         case .and(let left, let right):
-            let l = makePointMapSearchCondition(left, pointAlias: pointAlias, instanceAlias: instanceAlias, directionalAlias: directionalAlias, includePointName: includePointName)
-            let r = makePointMapSearchCondition(right, pointAlias: pointAlias, instanceAlias: instanceAlias, directionalAlias: directionalAlias, includePointName: includePointName)
+            let l = condition(left)
+            let r = condition(right)
             var args = l.arguments
             args += r.arguments
             return ("(\(l.sql)) AND (\(r.sql))", args)
         case .or(let left, let right):
-            let l = makePointMapSearchCondition(left, pointAlias: pointAlias, instanceAlias: instanceAlias, directionalAlias: directionalAlias, includePointName: includePointName)
-            let r = makePointMapSearchCondition(right, pointAlias: pointAlias, instanceAlias: instanceAlias, directionalAlias: directionalAlias, includePointName: includePointName)
+            let l = condition(left)
+            let r = condition(right)
             var args = l.arguments
             args += r.arguments
             return ("(\(l.sql)) OR (\(r.sql))", args)
         case .not(let inner):
-            let i = makePointMapSearchCondition(inner, pointAlias: pointAlias, instanceAlias: instanceAlias, directionalAlias: directionalAlias, includePointName: includePointName)
+            let i = condition(inner)
             return ("NOT (\(i.sql))", i.arguments)
         }
     }
@@ -5663,12 +5694,31 @@ struct AppDatabase {
         guard let expression else {
             return ("", StatementArguments())
         }
-        return makePointMapSearchCondition(
+        return makeMapSearchCondition(
             expression,
-            pointAlias: pointAlias,
+            family: .pointMap,
+            elementNameColumn: includePointName ? "\(pointAlias).name" : nil,
             instanceAlias: instanceAlias,
-            directionalAlias: directionalAlias,
-            includePointName: includePointName
+            directionalAlias: directionalAlias
+        )
+    }
+
+    nonisolated func makeBoundaryMapSearchConditions(
+        expression: SearchExpression?,
+        instanceAlias: String,
+        boundaryAlias: String,
+        directionalAlias: String?,
+        includeBoundaryName: Bool
+    ) -> (sql: String, arguments: StatementArguments) {
+        guard let expression else {
+            return ("", StatementArguments())
+        }
+        return makeMapSearchCondition(
+            expression,
+            family: .boundaryMap,
+            elementNameColumn: includeBoundaryName ? "\(boundaryAlias).name" : nil,
+            instanceAlias: instanceAlias,
+            directionalAlias: directionalAlias
         )
     }
 
@@ -5696,9 +5746,7 @@ struct AppDatabase {
         typeCompareSQL: String,
         typeCompareArguments: StatementArguments,
         searchedQueryTypeName: String,
-        queryTable: String,
-        elementTable: String,
-        elementIDColumn: String,
+        family: MapSearchFamily,
         instanceAlias: String,
         directionalAlias: String?
     ) -> (sql: String, arguments: StatementArguments) {
@@ -5715,10 +5763,10 @@ struct AppDatabase {
             """
             (\(typeCompareSQL) AND EXISTS (
                 SELECT 1
-                FROM \(queryTable)
-                JOIN \(elementTable) ON \(elementTable).id = \(queryTable).\(elementIDColumn)
-                WHERE \(elementTable).instance_id = \(instanceAlias).instance_id
-                    AND \(queryTable).is_reverse = \(isReverse ? 1 : 0)
+                FROM \(family.queryTable)
+                JOIN \(family.elementTable) ON \(family.elementTable).id = \(family.queryTable).\(family.elementIDColumn)
+                WHERE \(family.elementTable).instance_id = \(instanceAlias).instance_id
+                    AND \(family.queryTable).is_reverse = \(isReverse ? 1 : 0)
             ))
             """,
             typeCompareArguments
@@ -5923,148 +5971,6 @@ struct AppDatabase {
         ))
     }
 
-    // `directionalAlias`: see makePointMapSearchCondition.
-    nonisolated private func makeBoundaryMapSearchCondition(
-        _ expression: SearchExpression,
-        attachmentAlias: String,
-        instanceAlias: String,
-        boundaryAlias: String,
-        directionalAlias: String?,
-        includeBoundaryName: Bool
-    ) -> (sql: String, arguments: StatementArguments) {
-        switch expression {
-        case .literal(let literal, let caseSensitive):
-            let columns = includeBoundaryName
-                ? ["\(boundaryAlias).name", "\(instanceAlias).title"]
-                : ["\(instanceAlias).title"]
-            return Self.literalMatchCondition(columns: columns, literal: literal, caseSensitive: caseSensitive)
-        case .type(let searchedTypeName):
-            var arguments = StatementArguments()
-            arguments += [BOUNDARYMAP_TYPE_NAME, searchedTypeName]
-            return ("? = ? COLLATE NOCASE", arguments)
-        case .typeID(let searchedTypeID):
-            var arguments = StatementArguments()
-            arguments += [searchedTypeID, BOUNDARYMAP_TYPE_NAME]
-            return (Self.mapTypeIDCompareSQL, arguments)
-        case .collection(let collectionName):
-            var arguments = StatementArguments()
-            arguments += [collectionName]
-            return (
-                """
-                EXISTS (
-                    SELECT 1
-                    FROM instance_id_collection_id
-                    JOIN collection
-                        ON collection.id = instance_id_collection_id.collection_id
-                    WHERE instance_id_collection_id.instance_id = \(instanceAlias).instance_id
-                        AND collection.name = ? COLLATE NOCASE
-                )
-                """,
-                arguments
-            )
-        case .collectionID(let collectionID):
-            var arguments = StatementArguments()
-            arguments += [collectionID]
-            return (
-                """
-                EXISTS (
-                    SELECT 1
-                    FROM instance_id_collection_id
-                    WHERE instance_id_collection_id.instance_id = \(instanceAlias).instance_id
-                        AND instance_id_collection_id.collection_id = ?
-                )
-                """,
-                arguments
-            )
-        case .id(let instanceID):
-            var arguments = StatementArguments()
-            arguments += [instanceID]
-            return ("\(instanceAlias).instance_id = ?", arguments)
-        case .noQueries:
-            // A BoundaryMap instance's queries are its boundarymap_query rows; a
-            // boundary counts only while it has at least one direction enabled.
-            return (
-                """
-                NOT EXISTS (
-                    SELECT 1
-                    FROM boundarymap_query
-                    JOIN boundarymap_attachment ON boundarymap_attachment.id = boundarymap_query.attachment_id
-                    WHERE boundarymap_attachment.instance_id = \(instanceAlias).instance_id
-                )
-                """,
-                StatementArguments()
-            )
-        case .new:
-            // :new is standard-query-only; exclude all BoundaryMap rows.
-            return ("0", StatementArguments())
-        case .office:
-            // Office holdings are Person-only; no BoundaryMap row can match.
-            return ("0", StatementArguments())
-        case .queryType(let searchedTypeName, let searchedQueryTypeName):
-            var typeCompareArguments = StatementArguments()
-            typeCompareArguments += [BOUNDARYMAP_TYPE_NAME, searchedTypeName]
-            return Self.makeMapQueryTypeCondition(
-                typeCompareSQL: "? = ? COLLATE NOCASE",
-                typeCompareArguments: typeCompareArguments,
-                searchedQueryTypeName: searchedQueryTypeName,
-                queryTable: "boundarymap_query",
-                elementTable: "boundarymap_attachment",
-                elementIDColumn: "attachment_id",
-                instanceAlias: instanceAlias,
-                directionalAlias: directionalAlias
-            )
-        case .queryTypeID(let searchedTypeID, let searchedQueryTypeName):
-            var typeCompareArguments = StatementArguments()
-            typeCompareArguments += [searchedTypeID, BOUNDARYMAP_TYPE_NAME]
-            return Self.makeMapQueryTypeCondition(
-                typeCompareSQL: Self.mapTypeIDCompareSQL,
-                typeCompareArguments: typeCompareArguments,
-                searchedQueryTypeName: searchedQueryTypeName,
-                queryTable: "boundarymap_query",
-                elementTable: "boundarymap_attachment",
-                elementIDColumn: "attachment_id",
-                instanceAlias: instanceAlias,
-                directionalAlias: directionalAlias
-            )
-        case .and(let left, let right):
-            let l = makeBoundaryMapSearchCondition(left, attachmentAlias: attachmentAlias, instanceAlias: instanceAlias, boundaryAlias: boundaryAlias, directionalAlias: directionalAlias, includeBoundaryName: includeBoundaryName)
-            let r = makeBoundaryMapSearchCondition(right, attachmentAlias: attachmentAlias, instanceAlias: instanceAlias, boundaryAlias: boundaryAlias, directionalAlias: directionalAlias, includeBoundaryName: includeBoundaryName)
-            var args = l.arguments
-            args += r.arguments
-            return ("(\(l.sql)) AND (\(r.sql))", args)
-        case .or(let left, let right):
-            let l = makeBoundaryMapSearchCondition(left, attachmentAlias: attachmentAlias, instanceAlias: instanceAlias, boundaryAlias: boundaryAlias, directionalAlias: directionalAlias, includeBoundaryName: includeBoundaryName)
-            let r = makeBoundaryMapSearchCondition(right, attachmentAlias: attachmentAlias, instanceAlias: instanceAlias, boundaryAlias: boundaryAlias, directionalAlias: directionalAlias, includeBoundaryName: includeBoundaryName)
-            var args = l.arguments
-            args += r.arguments
-            return ("(\(l.sql)) OR (\(r.sql))", args)
-        case .not(let inner):
-            let i = makeBoundaryMapSearchCondition(inner, attachmentAlias: attachmentAlias, instanceAlias: instanceAlias, boundaryAlias: boundaryAlias, directionalAlias: directionalAlias, includeBoundaryName: includeBoundaryName)
-            return ("NOT (\(i.sql))", i.arguments)
-        }
-    }
-
-    nonisolated func makeBoundaryMapSearchConditions(
-        expression: SearchExpression?,
-        attachmentAlias: String,
-        instanceAlias: String,
-        boundaryAlias: String,
-        directionalAlias: String?,
-        includeBoundaryName: Bool
-    ) -> (sql: String, arguments: StatementArguments) {
-        guard let expression else {
-            return ("", StatementArguments())
-        }
-        return makeBoundaryMapSearchCondition(
-            expression,
-            attachmentAlias: attachmentAlias,
-            instanceAlias: instanceAlias,
-            boundaryAlias: boundaryAlias,
-            directionalAlias: directionalAlias,
-            includeBoundaryName: includeBoundaryName
-        )
-    }
-
     private func fetchBoundaryMapInstanceSearchRows(
         db: Database,
         expression: SearchExpression?
@@ -6075,7 +5981,6 @@ struct AppDatabase {
         // via the query-search path).
         let searchConditions = makeBoundaryMapSearchConditions(
             expression: expression,
-            attachmentAlias: "bq",
             instanceAlias: "bi",
             boundaryAlias: "b",
             directionalAlias: nil,
@@ -6106,7 +6011,6 @@ struct AppDatabase {
     ) throws -> [QuerySearchResult] {
         let searchConditions = makeBoundaryMapSearchConditions(
             expression: expression,
-            attachmentAlias: "bq",
             instanceAlias: "bi",
             boundaryAlias: "b",
             directionalAlias: "bq",
@@ -6164,7 +6068,6 @@ struct AppDatabase {
 
         let searchConditions = makeBoundaryMapSearchConditions(
             expression: expression,
-            attachmentAlias: "bq",
             instanceAlias: "bi",
             boundaryAlias: "b",
             directionalAlias: nil,
@@ -6209,7 +6112,6 @@ struct AppDatabase {
     ) throws -> [BoundaryMapStudyRow] {
         let searchConditions = makeBoundaryMapSearchConditions(
             expression: parsedQuery.expression,
-            attachmentAlias: "bq",
             instanceAlias: "bi",
             boundaryAlias: "b",
             directionalAlias: "bq",
