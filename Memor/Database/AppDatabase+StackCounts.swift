@@ -192,8 +192,7 @@ extension AppDatabase {
         let startOfTomorrowTimestamp = TimeZoneSettings.shared.startOfTomorrowTimestamp()
         return try dbQueue.read { db in
             let parsedQuery = try parseQuerySearchQuery(stack.search)
-            try validateCollectionSearchComponents(Self.collectionNames(in: parsedQuery.expression), db: db)
-            try validateOfficeSearchComponents(Self.officeNames(in: parsedQuery.expression), db: db)
+            try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
 
             return try computeQueryCountGroups(
                 db: db,
@@ -226,8 +225,7 @@ extension AppDatabase {
 
         let counts: [Int] = try dbQueue.read { db in
             let parsedQuery = try parseQuerySearchQuery(stackSearch)
-            try validateCollectionSearchComponents(Self.collectionNames(in: parsedQuery.expression), db: db)
-            try validateOfficeSearchComponents(Self.officeNames(in: parsedQuery.expression), db: db)
+            try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
             let expression = parsedQuery.expression
 
             var counts = [Int](repeating: 0, count: days)

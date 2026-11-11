@@ -1495,14 +1495,7 @@ struct AppDatabase {
         let parsedQuery = try parseInstanceSearchQuery(query, caseSensitive: caseSensitive)
 
         return try dbQueue.read { db in
-            try validateCollectionSearchComponents(
-                Self.collectionNames(in: parsedQuery.expression),
-                db: db
-            )
-            try validateOfficeSearchComponents(
-                Self.officeNames(in: parsedQuery.expression),
-                db: db
-            )
+            try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
 
             let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
             var sections: [InstanceSearchSection] = []
@@ -1599,14 +1592,7 @@ struct AppDatabase {
         let filterEntries = try fieldFilter.map { try parseGraphFieldFilter($0) }
 
         return try dbQueue.read { db in
-            try validateCollectionSearchComponents(
-                Self.collectionNames(in: parsedQuery.expression),
-                db: db
-            )
-            try validateOfficeSearchComponents(
-                Self.officeNames(in: parsedQuery.expression),
-                db: db
-            )
+            try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
 
             let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
             let linkFieldIndicesByTypeID = try filterEntries.map {
@@ -1657,14 +1643,7 @@ struct AppDatabase {
         let parsedQuery = try parseInstanceSearchQuery(query)
 
         return try dbQueue.read { db in
-            try validateCollectionSearchComponents(
-                Self.collectionNames(in: parsedQuery.expression),
-                db: db
-            )
-            try validateOfficeSearchComponents(
-                Self.officeNames(in: parsedQuery.expression),
-                db: db
-            )
+            try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
 
             var ids: Set<Int64> = []
             let tableAlias = "instance_table"
@@ -1696,14 +1675,7 @@ struct AppDatabase {
     func validateInstanceSearch(query: String) throws {
         let parsedQuery = try parseInstanceSearchQuery(query)
         try dbQueue.read { db in
-            try validateCollectionSearchComponents(
-                Self.collectionNames(in: parsedQuery.expression),
-                db: db
-            )
-            try validateOfficeSearchComponents(
-                Self.officeNames(in: parsedQuery.expression),
-                db: db
-            )
+            try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
         }
     }
 
@@ -1763,14 +1735,7 @@ struct AppDatabase {
         let parsedQuery = try parseQuerySearchQuery(query, caseSensitive: caseSensitive)
 
         return try dbQueue.read { db in
-            try validateCollectionSearchComponents(
-                Self.collectionNames(in: parsedQuery.expression),
-                db: db
-            )
-            try validateOfficeSearchComponents(
-                Self.officeNames(in: parsedQuery.expression),
-                db: db
-            )
+            try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
 
             let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
             var sections: [QuerySearchSection] = []
@@ -2014,14 +1979,7 @@ struct AppDatabase {
         let parsedQuery = try parseQuerySearchQuery(query)
 
         try dbQueue.write { db in
-            try validateCollectionSearchComponents(
-                Self.collectionNames(in: parsedQuery.expression),
-                db: db
-            )
-            try validateOfficeSearchComponents(
-                Self.officeNames(in: parsedQuery.expression),
-                db: db
-            )
+            try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
 
             let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
             let personTypeID = try? Self.fetchPersonTypeID(db: db)
@@ -2322,8 +2280,7 @@ struct AppDatabase {
         let startOfTomorrowTimestamp = TimeZoneSettings.shared.startOfTomorrowTimestamp()
 
         return try dbQueue.read { db in
-            try validateCollectionSearchComponents(Self.collectionNames(in: parsedQuery.expression), db: db)
-            try validateOfficeSearchComponents(Self.officeNames(in: parsedQuery.expression), db: db)
+            try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
 
             let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
             var blueQueries: [StudyQuery] = []
@@ -2622,14 +2579,7 @@ struct AppDatabase {
 
         return try dbQueue.read { db in
             if let parsedQuery {
-                try validateCollectionSearchComponents(
-                    Self.collectionNames(in: parsedQuery.expression),
-                    db: db
-                )
-                try validateOfficeSearchComponents(
-                    Self.officeNames(in: parsedQuery.expression),
-                    db: db
-                )
+                try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
             }
 
             let pointMapTypeID = try Int64.fetchOne(
@@ -6733,6 +6683,13 @@ struct AppDatabase {
         alternatives.append("(\(alias).kind = ? AND \(alias).office_id IN (SELECT id FROM office WHERE name = ? COLLATE NOCASE))")
         arguments += [PersonQueryKind.office.rawValue, queryTypeName]
         return ("(\(alternatives.joined(separator: " OR ")))", arguments)
+    }
+
+    /// Throws when a `collection:` or `office:` component names something that
+    /// doesn't exist. Every search surface runs this before compiling its SQL.
+    nonisolated func validateNamedSearchComponents(in expression: SearchExpression?, db: Database) throws {
+        try validateCollectionSearchComponents(Self.collectionNames(in: expression), db: db)
+        try validateOfficeSearchComponents(Self.officeNames(in: expression), db: db)
     }
 
     nonisolated func validateCollectionSearchComponents(
