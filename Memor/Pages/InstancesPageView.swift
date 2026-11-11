@@ -739,10 +739,60 @@ private struct InstancesSidebarRowView: View {
             Text(type.name)
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // While hovered, the part of the name under the buttons is
+                // hidden, fading out just before them. Only the drawing
+                // changes — the name keeps its full width, so it never
+                // rewraps (and the row never grows) on hover.
+                .mask {
+                    if isHovered {
+                        HStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(
+                                colors: [.black, .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: Self.hoverFadeWidth)
+                            Color.clear
+                                .frame(width: Self.hoverButtonsWidth)
+                        }
+                    } else {
+                        Color.black
+                    }
+                }
+                .overlay(alignment: .trailing) { hoverButtons }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isSelected
+                    ? Color.accentColor
+                    : (isHovered ? Color.secondary.opacity(0.08) : Color.clear))
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onSelect)
+        .onHover { hovering in
+            isHovered = hovering
+            if !hovering {
+                isEditButtonHovered = false
+                isAddButtonHovered = false
+                isPinHovered = false
+            }
+        }
+    }
 
-            // Both hover buttons take the pin button's 20pt frame (not padding
-            // around the glyph) so the row stays the same height hovered or not.
-            if isHovered {
+    private static let hoverButtonSpacing: CGFloat = 8
+    /// Two 20pt buttons and the gap between them.
+    private static let hoverButtonsWidth: CGFloat = 40 + hoverButtonSpacing
+    private static let hoverFadeWidth: CGFloat = 24
+
+    // Overlaid on the name's trailing edge rather than laid out beside it.
+    // Both take the pin button's 20pt frame.
+    @ViewBuilder
+    private var hoverButtons: some View {
+        if isHovered {
+            HStack(spacing: Self.hoverButtonSpacing) {
                 Button(action: onEditType) {
                     Image(systemName: "pencil")
                         .font(.system(size: 11, weight: .semibold))
@@ -774,24 +824,6 @@ private struct InstancesSidebarRowView: View {
                     isAddButtonHovered = hovering
                 }
                 .help("Add Instance (\(shortcutSettings.binding(for: .openAddInstance).displayString))")
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(isSelected
-                    ? Color.accentColor
-                    : (isHovered ? Color.secondary.opacity(0.08) : Color.clear))
-        )
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onSelect)
-        .onHover { hovering in
-            isHovered = hovering
-            if !hovering {
-                isEditButtonHovered = false
-                isAddButtonHovered = false
-                isPinHovered = false
             }
         }
     }
