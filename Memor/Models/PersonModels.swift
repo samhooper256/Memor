@@ -263,6 +263,17 @@ nonisolated struct PersonEditorData {
     /// on each PersonPartnerDraft; per-office enablement also rides
     /// PersonOfficeDraft).
     let builtinQueries: [PersonBuiltinQueryInfo]
+
+    /// The enabled STANDALONE built-in kinds — what savePersonInstance takes
+    /// as `builtinEnabledKinds`. Per-partnership and per-office rows carry
+    /// their enablement on the partners / offices payloads instead.
+    var enabledStandaloneBuiltinKinds: Set<PersonQueryKind> {
+        Set(
+            builtinQueries
+                .filter { $0.enabled && $0.partnershipID == nil && $0.officeID == nil }
+                .map(\.kind)
+        )
+    }
 }
 
 // MARK: - Contradictions

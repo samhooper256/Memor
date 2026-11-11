@@ -704,18 +704,13 @@ enum MemorMCPTools {
         if type?.isPerson == true {
             try validatePersonSexValues(typeID: current.typeID, fieldValues: mergedFieldValues, appDatabase: appDatabase)
             let personData = try appDatabase.fetchPersonEditorData(instanceID: instanceID)
-            let enabledStandaloneKinds = Set(
-                personData.builtinQueries
-                    .filter { $0.enabled && $0.partnershipID == nil && $0.officeID == nil }
-                    .map(\.kind)
-            )
             do {
                 _ = try appDatabase.savePersonInstance(
                     instanceID: instanceID,
                     fieldValuesByFieldID: mergedFieldValues,
                     queryTypeIDs: mergedQueryTypeIDs,
                     relations: personData.relations,
-                    builtinEnabledKinds: enabledStandaloneKinds
+                    builtinEnabledKinds: personData.enabledStandaloneBuiltinKinds
                 )
             } catch let error as PersonSaveError {
                 let messages = error.conflicts
@@ -1112,24 +1107,30 @@ enum MemorMCPTools {
             }
         }
 
-        // Per-office rows carry officeID (their enablement rides the offices
-        // payload); only true standalone kinds belong in builtinEnabledKinds.
-        let enabledStandaloneKinds = Set(
-            current.builtinQueries
-                .filter { $0.enabled && $0.partnershipID == nil && $0.officeID == nil }
-                .map(\.kind)
-        )
+        return try savePersonRelations(relations, current: current, appDatabase: appDatabase)
+    }
 
+    /// The shared tail of update_person_relations and update_person_offices:
+    /// saves the edited relations over the person's current fields and query
+    /// enablement, then returns the refreshed relations — or, when the save
+    /// is blocked, the structured `contradictions` error with nothing written.
+    /// (Office edits alone can't contradict anything, but field/relationship
+    /// state rides the same save, so both tools report it alike.)
+    private static func savePersonRelations(
+        _ relations: PersonRelationsDraft,
+        current: PersonEditorData,
+        appDatabase: AppDatabase
+    ) throws -> CallTool.Result {
         do {
             let result = try appDatabase.savePersonInstance(
-                instanceID: instanceID,
+                instanceID: current.instanceID,
                 fieldValuesByFieldID: current.fieldValuesByFieldID,
                 queryTypeIDs: current.enabledQueryTypeIDs,
                 relations: relations,
-                builtinEnabledKinds: enabledStandaloneKinds
+                builtinEnabledKinds: current.enabledStandaloneBuiltinKinds
             )
             postDatabaseChange()
-            let updated = try appDatabase.fetchPersonEditorData(instanceID: instanceID)
+            let updated = try appDatabase.fetchPersonEditorData(instanceID: current.instanceID)
             return try jsonResult(UpdatePersonRelationsResultDTO(
                 instanceId: result.instanceID,
                 resetQueryCount: result.resetQueryCount,
@@ -1248,49 +1249,7 @@ enum MemorMCPTools {
         }
         relations.offices = newOffices
 
-        let enabledStandaloneKinds = Set(
-            current.builtinQueries
-                .filter { $0.enabled && $0.partnershipID == nil && $0.officeID == nil }
-                .map(\.kind)
-        )
-
-        do {
-            let result = try appDatabase.savePersonInstance(
-                instanceID: instanceID,
-                fieldValuesByFieldID: current.fieldValuesByFieldID,
-                queryTypeIDs: current.enabledQueryTypeIDs,
-                relations: relations,
-                builtinEnabledKinds: enabledStandaloneKinds
-            )
-            postDatabaseChange()
-            let updated = try appDatabase.fetchPersonEditorData(instanceID: instanceID)
-            return try jsonResult(UpdatePersonRelationsResultDTO(
-                instanceId: result.instanceID,
-                resetQueryCount: result.resetQueryCount,
-                relations: PersonRelationsDTO(
-                    relations: updated.relations,
-                    displayNames: updated.displayNamesByInstanceID,
-                    officeNames: updated.officeNamesByID
-                )
-            ))
-        } catch let error as PersonSaveError {
-            // Office edits alone can't produce contradictions, but field/
-            // relationship state rides the same save; keep parity with
-            // update_person_relations.
-            let conflicts = error.conflicts.map { conflict in
-                PersonConflictDTO(
-                    instanceId: conflict.instanceID,
-                    displayName: conflict.displayName,
-                    message: conflict.kind.description
-                )
-            }
-            let data = try encoder.encode(["contradictions": conflicts])
-            let text = String(data: data, encoding: .utf8) ?? "{}"
-            return CallTool.Result(
-                content: [.text(text: "The change contradicts existing relationship data; nothing was saved. \(text)", annotations: nil, _meta: nil)],
-                isError: true
-            )
-        }
+        return try savePersonRelations(relations, current: current, appDatabase: appDatabase)
     }
 
     // MARK: - Office tools
