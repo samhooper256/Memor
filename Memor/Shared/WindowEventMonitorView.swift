@@ -45,7 +45,8 @@ class WindowEventMonitorView: NSView {
     private func installMonitorIfNeeded() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: Self.monitoredEvents) { [weak self] event in
-            guard let self, event.window === self.window else { return event }
+            // `let window`: an event that carries no window never matches.
+            guard let self, let window = self.window, event.window === window else { return event }
             return self.handleMonitoredEvent(event)
         }
     }
