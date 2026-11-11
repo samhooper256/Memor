@@ -10,9 +10,41 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// The app's borderless popup panel: able to take key status, never main.
+/// Shared by the ⌘K hyperlink search, the type and table-size pickers,
+/// PickerPanel and the Add/Edit Point popup.
 final class HyperlinkSearchPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
+
+    /// A clear, shadowed panel of the given size — the SwiftUI root set as its
+    /// content view draws the rounded chrome.
+    static func makePopup(size: NSSize, delegate: NSWindowDelegate) -> HyperlinkSearchPanel {
+        let panel = HyperlinkSearchPanel(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless],
+            backing: .buffered,
+            defer: false
+        )
+        panel.delegate = delegate
+        panel.isReleasedWhenClosed = false
+        panel.backgroundColor = .clear
+        panel.isOpaque = false
+        panel.hasShadow = true
+        return panel
+    }
+
+    /// Shows the panel as the key window, centered over `window` and raised
+    /// by 15% of the window's height.
+    func showCentered(over window: NSWindow) {
+        let windowFrame = window.frame
+        let panelSize = frame.size
+        let originX = windowFrame.midX - panelSize.width / 2
+        let originY = windowFrame.midY - panelSize.height / 2 + windowFrame.height * 0.15
+        setFrameOrigin(NSPoint(x: originX, y: originY))
+        orderFront(nil)
+        makeKey()
+    }
 }
 
 enum HyperlinkSearchMode: Hashable {
@@ -77,17 +109,7 @@ final class HyperlinkSearchController: ObservableObject {
         )
         self.popupState = popupState
 
-        let panel = HyperlinkSearchPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 320),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        panel.delegate = popupState
-        panel.isReleasedWhenClosed = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
+        let panel = HyperlinkSearchPanel.makePopup(size: NSSize(width: 420, height: 320), delegate: popupState)
         panel.contentView = NSHostingView(rootView: HyperlinkSearchPopupView(state: popupState))
         // Open below the selection (panel top against the selected line's
         // bottom edge; screen coordinates are y-up, so that edge is minY).

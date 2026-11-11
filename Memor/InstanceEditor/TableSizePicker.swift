@@ -39,26 +39,9 @@ final class TableSizePickerController: ObservableObject {
         )
         self.pickerState = state
 
-        let panel = HyperlinkSearchPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 380),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        panel.delegate = state
-        panel.isReleasedWhenClosed = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
+        let panel = HyperlinkSearchPanel.makePopup(size: NSSize(width: 320, height: 380), delegate: state)
         panel.contentView = NSHostingView(rootView: TableSizePickerView(state: state))
-
-        let windowFrame = window.frame
-        let panelSize = panel.frame.size
-        let originX = windowFrame.midX - panelSize.width / 2
-        let originY = windowFrame.midY - panelSize.height / 2 + windowFrame.height * 0.15
-        panel.setFrameOrigin(NSPoint(x: originX, y: originY))
-        panel.orderFront(nil)
-        panel.makeKey()
+        panel.showCentered(over: window)
 
         self.panel = panel
     }

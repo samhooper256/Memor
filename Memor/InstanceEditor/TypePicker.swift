@@ -32,26 +32,9 @@ final class TypePickerController: ObservableObject {
         )
         self.popupState = popupState
 
-        let panel = HyperlinkSearchPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 260),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        panel.delegate = popupState
-        panel.isReleasedWhenClosed = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
+        let panel = HyperlinkSearchPanel.makePopup(size: NSSize(width: 320, height: 260), delegate: popupState)
         panel.contentView = NSHostingView(rootView: TypePickerPopupView(state: popupState))
-
-        let windowFrame = window.frame
-        let panelSize = panel.frame.size
-        let originX = windowFrame.midX - panelSize.width / 2
-        let originY = windowFrame.midY - panelSize.height / 2 + windowFrame.height * 0.15
-        panel.setFrameOrigin(NSPoint(x: originX, y: originY))
-        panel.orderFront(nil)
-        panel.makeKey()
+        panel.showCentered(over: window)
 
         self.panel = panel
     }

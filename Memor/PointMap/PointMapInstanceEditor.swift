@@ -106,28 +106,11 @@ final class AddPointPopupController: ObservableObject {
         )
         self.popupState = popupState
 
-        let panel = HyperlinkSearchPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 150),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        panel.delegate = popupState
-        panel.isReleasedWhenClosed = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
+        let panel = HyperlinkSearchPanel.makePopup(size: NSSize(width: 340, height: 150), delegate: popupState)
         let hostingView = NSHostingView(rootView: AddPointPopupView(state: popupState))
         panel.contentView = hostingView
         panel.setContentSize(hostingView.fittingSize)
-
-        let windowFrame = window.frame
-        let panelSize = panel.frame.size
-        let originX = windowFrame.midX - panelSize.width / 2
-        let originY = windowFrame.midY - panelSize.height / 2 + windowFrame.height * 0.15
-        panel.setFrameOrigin(NSPoint(x: originX, y: originY))
-        panel.orderFront(nil)
-        panel.makeKey()
+        panel.showCentered(over: window)
 
         popupState.panel = panel
         self.panel = panel

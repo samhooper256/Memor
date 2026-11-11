@@ -103,28 +103,11 @@ final class PickerPanelController: ObservableObject {
         )
         self.popupState = popupState
 
-        let panel = HyperlinkSearchPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 300, height: 320),
-            styleMask: [.borderless],
-            backing: .buffered,
-            defer: false
-        )
-        panel.delegate = popupState
-        panel.isReleasedWhenClosed = false
-        panel.backgroundColor = .clear
-        panel.isOpaque = false
-        panel.hasShadow = true
+        let panel = HyperlinkSearchPanel.makePopup(size: NSSize(width: 300, height: 320), delegate: popupState)
         let hostingView = NSHostingView(rootView: PickerPanelView(state: popupState))
         panel.contentView = hostingView
         panel.setContentSize(hostingView.fittingSize)
-
-        let windowFrame = window.frame
-        let panelSize = panel.frame.size
-        let originX = windowFrame.midX - panelSize.width / 2
-        let originY = windowFrame.midY - panelSize.height / 2 + windowFrame.height * 0.15
-        panel.setFrameOrigin(NSPoint(x: originX, y: originY))
-        panel.orderFront(nil)
-        panel.makeKey()
+        panel.showCentered(over: window)
 
         self.panel = panel
     }
