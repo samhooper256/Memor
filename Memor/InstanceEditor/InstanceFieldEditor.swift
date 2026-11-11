@@ -214,7 +214,6 @@ struct InstanceFieldEditor: View {
     let onMoveToPreviousField: () -> Void
     var dedupesTrailingLineBreak: Bool = false
     @State private var editorHeight: CGFloat = minimumEditorHeight
-    @State private var isStickyHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -238,23 +237,8 @@ struct InstanceFieldEditor: View {
                 Spacer(minLength: 0)
 
                 if showStickyToggle {
-                    Button(action: onToggleSticky) {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(isSticky ? .blue : Color.secondary.opacity(0.4))
-                            .rotationEffect(.degrees(45))
-                            .frame(width: 20, height: 20)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4)
-                                    .fill(isStickyHovered ? Color.secondary.opacity(0.15) : Color.clear)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { hovering in
-                        isStickyHovered = hovering
-                    }
-                    .help(isSticky ? "Unstick field (⌘S)" : "Stick field (⌘S)")
-                    .padding(.trailing, 8)
+                    StickyPinButton(isSticky: isSticky, action: onToggleSticky)
+                        .padding(.trailing, 8)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -299,6 +283,22 @@ struct InstanceFieldEditor: View {
     }
 }
 
+/// A field's "sticky" pin (Add mode): blue while the field's value carries
+/// over to the next new instance.
+private struct StickyPinButton: View {
+    let isSticky: Bool
+    let action: () -> Void
+
+    var body: some View {
+        PinToggleButton(
+            color: isSticky ? .blue : Color.secondary.opacity(0.4),
+            isTilted: true,
+            action: action
+        )
+        .help(isSticky ? "Unstick field (⌘S)" : "Stick field (⌘S)")
+    }
+}
+
 // Editor cell for a boolean field: a plain checkbox labeled with the field name —
 // no bordered container, unlike text fields. The value is stored as the string
 // "0"/"1" in the draft. In Add mode the sticky pin sits inline after the checkbox.
@@ -308,8 +308,6 @@ struct InstanceBooleanFieldEditor: View {
     let isSticky: Bool
     let showStickyToggle: Bool
     let onToggleSticky: () -> Void
-    @State private var isStickyHovered = false
-
     private var isOn: Binding<Bool> {
         Binding(
             get: { value == "1" },
@@ -326,22 +324,7 @@ struct InstanceBooleanFieldEditor: View {
             .toggleStyle(.checkbox)
 
             if showStickyToggle {
-                Button(action: onToggleSticky) {
-                    Image(systemName: "pin.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(isSticky ? .blue : Color.secondary.opacity(0.4))
-                        .rotationEffect(.degrees(45))
-                        .frame(width: 20, height: 20)
-                        .background(
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(isStickyHovered ? Color.secondary.opacity(0.15) : Color.clear)
-                        )
-                }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    isStickyHovered = hovering
-                }
-                .help(isSticky ? "Unstick field (⌘S)" : "Stick field (⌘S)")
+                StickyPinButton(isSticky: isSticky, action: onToggleSticky)
             }
 
             Spacer(minLength: 0)

@@ -53,6 +53,37 @@ struct HoverIconButton: View {
     }
 }
 
+/// The compact pin toggle of dense rows — field headers, the editor's
+/// collection checklist, the Instances sidebar: a 10pt pin in a 20pt square
+/// that fills gray while hovered. The caller picks the color for its
+/// pinned/unpinned states.
+struct PinToggleButton: View {
+    let color: Color
+    /// Tilts the pin 45° — the field editors' "sticky" pin.
+    var isTilted = false
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "pin.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(color)
+                .rotationEffect(.degrees(isTilted ? 45 : 0))
+                .frame(width: 20, height: 20)
+                .background(
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(isHovered ? Color.secondary.opacity(0.15) : Color.clear)
+                )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            isHovered = hovering
+        }
+    }
+}
+
 /// "Copy ID": puts a type's, collection's or instance's id on the pasteboard.
 struct CopyIDButton: View {
     let id: Int64

@@ -704,7 +704,6 @@ private struct InstancesSidebarRowView: View {
     @State private var isHovered = false
     @State private var isEditButtonHovered = false
     @State private var isAddButtonHovered = false
-    @State private var isPinHovered = false
 
     // On the filled selection everything reads in white, like a focused
     // sidebar's row.
@@ -717,21 +716,8 @@ private struct InstancesSidebarRowView: View {
         HStack(spacing: 8) {
             // Same pin as the editor's collection rows: always visible, faint
             // until pinned.
-            Button(action: onTogglePin) {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(pinColor)
-                    .frame(width: 20, height: 20)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(isPinHovered ? Color.secondary.opacity(0.15) : Color.clear)
-                    )
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                isPinHovered = hovering
-            }
-            .help(type.isPinned ? "Unpin" : "Pin to the top")
+            PinToggleButton(color: pinColor, action: onTogglePin)
+                .help(type.isPinned ? "Unpin" : "Pin to the top")
 
             Image(systemName: type.kindIcon.name)
                 .foregroundStyle(isSelected ? Color.white : type.kindIcon.color)
@@ -777,7 +763,6 @@ private struct InstancesSidebarRowView: View {
             if !hovering {
                 isEditButtonHovered = false
                 isAddButtonHovered = false
-                isPinHovered = false
             }
         }
     }

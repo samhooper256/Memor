@@ -235,24 +235,12 @@ struct CollectionChecklistRow: View {
     let onToggleCheck: (Bool) -> Void
     let onTogglePin: () -> Void
 
-    @State private var isPinHovered = false
-
     var body: some View {
         HStack(spacing: 6) {
-            Button(action: onTogglePin) {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(item.isPinned ? .white : Color.secondary.opacity(0.5))
-                    .frame(width: 20, height: 20)
-                    .background(
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(isPinHovered ? Color.secondary.opacity(0.15) : Color.clear)
-                    )
-            }
-            .buttonStyle(.plain)
-            .onHover { hovering in
-                isPinHovered = hovering
-            }
+            PinToggleButton(
+                color: item.isPinned ? .white : Color.secondary.opacity(0.5),
+                action: onTogglePin
+            )
 
             // The name + ID sit beside a label-hidden checkbox (not in its
             // label) so this HStack controls their alignment: the smaller ID
