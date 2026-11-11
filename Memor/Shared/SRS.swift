@@ -27,8 +27,6 @@ enum QueryState: Int, Sendable, Hashable {
     case zero = 0
     case one = 1
     case two = 2
-
-    static let initial: QueryState = .zero
 }
 
 struct StudyResponseOutcome: Hashable {

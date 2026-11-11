@@ -400,10 +400,7 @@ struct InstanceTextView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator {
         Coordinator(
             text: $text,
-            focusController: focusController,
-            fieldID: fieldID,
             onSubmit: onSubmit,
-            onRequestHyperlink: onRequestHyperlink,
             onContentHeightChange: onContentHeightChange,
             onMoveToNextField: onMoveToNextField,
             onMoveToPreviousField: onMoveToPreviousField
@@ -500,10 +497,7 @@ struct InstanceTextView: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         @Binding private var text: String
-        let focusController: AddInstanceFieldFocusController
-        let fieldID: Int64
         let onSubmit: () -> Void
-        let onRequestHyperlink: ((CommandAwareTextView) -> Void)?
         let onContentHeightChange: (CGFloat) -> Void
         let onMoveToNextField: () -> Void
         let onMoveToPreviousField: () -> Void
@@ -524,19 +518,13 @@ struct InstanceTextView: NSViewRepresentable {
 
         init(
             text: Binding<String>,
-            focusController: AddInstanceFieldFocusController,
-            fieldID: Int64,
             onSubmit: @escaping () -> Void,
-            onRequestHyperlink: ((CommandAwareTextView) -> Void)?,
             onContentHeightChange: @escaping (CGFloat) -> Void,
             onMoveToNextField: @escaping () -> Void,
             onMoveToPreviousField: @escaping () -> Void
         ) {
             _text = text
-            self.focusController = focusController
-            self.fieldID = fieldID
             self.onSubmit = onSubmit
-            self.onRequestHyperlink = onRequestHyperlink
             self.onContentHeightChange = onContentHeightChange
             self.onMoveToNextField = onMoveToNextField
             self.onMoveToPreviousField = onMoveToPreviousField

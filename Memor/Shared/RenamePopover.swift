@@ -57,7 +57,6 @@ final class RenamePopoverSubmitRegistry {
 struct RenamePopover: View {
     let title: String
     let placeholder: String
-    let initialName: String
     /// The commit button's title — "Rename" unless the popover names
     /// something new (the Graph Settings "Add" preset popover).
     let commitTitle: String
@@ -81,7 +80,6 @@ struct RenamePopover: View {
     ) {
         self.title = title
         self.placeholder = placeholder
-        self.initialName = initialName
         self.commitTitle = commitTitle
         self.onCommit = onCommit
         self.onCancel = onCancel

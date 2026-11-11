@@ -173,7 +173,7 @@ struct SearchQueryTextField: NSViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(text: $text, onSubmit: onSubmit, onFocusChange: onFocusChange, highlightsNoQueries: highlightsNoQueries, grammar: grammar)
+        Coordinator(text: $text, highlightsNoQueries: highlightsNoQueries, grammar: grammar)
     }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -224,8 +224,6 @@ struct SearchQueryTextField: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = context.coordinator.textView else { return }
-        context.coordinator.onSubmit = onSubmit
-        context.coordinator.onFocusChange = onFocusChange
         (textView as? SearchHighlightingTextView)?.onSubmit = onSubmit
         (textView as? SearchHighlightingTextView)?.onFocusChange = onFocusChange
         (textView as? SearchHighlightingTextView)?.onTab = onTab
@@ -252,8 +250,6 @@ struct SearchQueryTextField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         @Binding private var text: String
-        var onSubmit: (() -> Void)?
-        var onFocusChange: ((Bool) -> Void)?
         var highlightsNoQueries: Bool
         let grammar: SearchAutocompleteGrammar
         weak var textView: NSTextView?
@@ -261,10 +257,8 @@ struct SearchQueryTextField: NSViewRepresentable {
         private let baseFont = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         private var lastAppliedFocusRequest: UUID?
 
-        init(text: Binding<String>, onSubmit: (() -> Void)?, onFocusChange: ((Bool) -> Void)?, highlightsNoQueries: Bool, grammar: SearchAutocompleteGrammar) {
+        init(text: Binding<String>, highlightsNoQueries: Bool, grammar: SearchAutocompleteGrammar) {
             _text = text
-            self.onSubmit = onSubmit
-            self.onFocusChange = onFocusChange
             self.highlightsNoQueries = highlightsNoQueries
             self.grammar = grammar
         }
@@ -360,7 +354,7 @@ struct SearchQueryTextField: NSViewRepresentable {
         override func draw(_ dirtyRect: NSRect) {
             super.draw(dirtyRect)
             if string.isEmpty {
-                drawPlaceholder(dirtyRect)
+                drawPlaceholder()
             }
         }
 
@@ -395,7 +389,7 @@ struct SearchQueryTextField: NSViewRepresentable {
             }
         }
 
-        private func drawPlaceholder(_ dirtyRect: NSRect) {
+        private func drawPlaceholder() {
             guard !placeholderString.isEmpty else { return }
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),

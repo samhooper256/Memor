@@ -53,7 +53,6 @@ final class TypePickerController: ObservableObject {
         panel.orderFront(nil)
         panel.makeKey()
 
-        popupState.panel = panel
         self.panel = panel
     }
 
@@ -74,8 +73,6 @@ final class TypePickerPopupState: NSObject, ObservableObject, NSWindowDelegate {
     let currentTypeID: Int64?
     let onSelectType: (Int64) -> Void
     let onClose: () -> Void
-
-    weak var panel: NSPanel?
 
     init(
         types: [FlashcardType],

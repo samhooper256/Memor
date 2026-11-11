@@ -45,7 +45,6 @@ struct PlainTextEditor: NSViewRepresentable {
         }
 
         scrollView.documentView = textView
-        context.coordinator.textView = textView
 
         return scrollView
     }
@@ -61,7 +60,6 @@ struct PlainTextEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         @Binding var text: String
         var onBeginEditing: (() -> Void)?
-        weak var textView: NSTextView?
 
         init(text: Binding<String>, onBeginEditing: (() -> Void)?) {
             _text = text

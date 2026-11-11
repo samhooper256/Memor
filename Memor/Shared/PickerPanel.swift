@@ -126,7 +126,6 @@ final class PickerPanelController: ObservableObject {
         panel.orderFront(nil)
         panel.makeKey()
 
-        popupState.panel = panel
         self.panel = panel
     }
 
@@ -165,8 +164,6 @@ final class PickerPanelState: NSObject, ObservableObject, NSWindowDelegate {
     /// (nil = no row). Settable after init so the closure can reference the
     /// state (e.g. to surface an errorMessage).
     var accessoryRowProvider: ((String) -> PickerPanelAccessoryRow?)?
-
-    weak var panel: NSPanel?
 
     init(
         title: String,

@@ -51,12 +51,6 @@ extension AppDatabase {
         return typeID
     }
 
-    func fetchPersonTypeID() throws -> Int64 {
-        try dbQueue.read { db in
-            try Self.fetchPersonTypeID(db: db)
-        }
-    }
-
     // MARK: - Low-level reads
 
     private nonisolated struct PartnershipRow {
@@ -69,12 +63,6 @@ extension AppDatabase {
         var endText: String
         var aOrder: Int
         var bOrder: Int?
-
-        func side(of personID: Int64) -> Bool? {
-            if aID == personID { return true }
-            if bID == personID { return false }
-            return nil
-        }
 
         func partnerRef(relativeTo personID: Int64) -> PersonRef {
             if aID == personID {
@@ -891,7 +879,6 @@ extension AppDatabase {
                     try Self.replacePartner(
                         db: db,
                         personID: personID,
-                        personTypeID: personTypeID,
                         mySex: newSex,
                         row: row,
                         oldPartner: currentPartner,
@@ -1811,7 +1798,6 @@ extension AppDatabase {
     private nonisolated static func replacePartner(
         db: Database,
         personID: Int64,
-        personTypeID: Int64,
         mySex: String,
         row: PartnershipRow,
         oldPartner: PersonRef,

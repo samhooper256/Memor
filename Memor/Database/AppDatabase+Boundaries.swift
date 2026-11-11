@@ -240,12 +240,6 @@ extension AppDatabase {
         }
     }
 
-    func fetchBoundaryIDs(forInstance instanceID: Int64) throws -> [Int64] {
-        try dbQueue.read { db in
-            try Self.fetchBoundaryIDs(db: db, instanceID: instanceID)
-        }
-    }
-
     static func fetchBoundaryIDs(db: Database, instanceID: Int64) throws -> [Int64] {
         try Int64.fetchAll(
             db,
@@ -261,12 +255,6 @@ extension AppDatabase {
     func fetchBoundaryGeometry(boundaryID: Int64) throws -> ParsedMultiPolygon? {
         try dbQueue.read { db in
             try Self.cachedGeometries(db: db, boundaryIDs: [boundaryID])[boundaryID]
-        }
-    }
-
-    func fetchBoundaryGeometries(forInstance instanceID: Int64) throws -> [BoundaryGeometry] {
-        try dbQueue.read { db in
-            try Self.fetchBoundaryGeometries(db: db, instanceID: instanceID)
         }
     }
 
@@ -516,12 +504,6 @@ extension AppDatabase {
                 throw BoundaryImportError(message: "Boundary set not found.")
             }
             return try Self.insertBoundaries(in: db, setID: setID, features: features)
-        }
-    }
-
-    func setBoundaries(forInstance instanceID: Int64, boundaryIDs: [Int64]) throws {
-        try dbQueue.write { db in
-            try Self.setBoundaries(db: db, instanceID: instanceID, boundaryIDs: boundaryIDs)
         }
     }
 

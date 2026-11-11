@@ -60,7 +60,6 @@ final class TableSizePickerController: ObservableObject {
         panel.orderFront(nil)
         panel.makeKey()
 
-        state.panel = panel
         self.panel = panel
     }
 
@@ -83,8 +82,6 @@ final class TableSizePickerState: NSObject, ObservableObject, NSWindowDelegate {
 
     let onInsert: (Int, Int) -> Void
     let onClose: () -> Void
-
-    weak var panel: NSPanel?
 
     init(
         initialRows: Int,

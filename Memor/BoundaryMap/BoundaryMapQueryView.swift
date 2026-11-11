@@ -164,7 +164,7 @@ private struct BoundaryMapMKMapView: NSViewRepresentable {
         )
         mapView.setRegion(region, animated: false)
         context.coordinator.lastAttachmentID = payload.attachmentID
-        applyState(to: mapView, coordinator: context.coordinator)
+        applyState(to: context.coordinator)
 
         applyOverlays(to: mapView, coordinator: context.coordinator)
         return mapView
@@ -172,7 +172,7 @@ private struct BoundaryMapMKMapView: NSViewRepresentable {
 
     func updateNSView(_ mapView: MKMapView, context: Context) {
         let coordinator = context.coordinator
-        applyState(to: mapView, coordinator: coordinator)
+        applyState(to: coordinator)
 
         if coordinator.lastAttachmentID != payload.attachmentID {
             coordinator.lastAttachmentID = payload.attachmentID
@@ -190,7 +190,7 @@ private struct BoundaryMapMKMapView: NSViewRepresentable {
         coordinator.refreshOverlayFills()
     }
 
-    private func applyState(to mapView: MKMapView, coordinator: Coordinator) {
+    private func applyState(to coordinator: Coordinator) {
         coordinator.currentBoundaryID = payload.boundaryID
         coordinator.showHighlight = payload.showHighlight
         coordinator.isReverse = payload.isReverse

@@ -12,9 +12,9 @@ A macOS flashcard app (similar to Anki) built with Swift/SwiftUI and GRDB for lo
 ```
 Memor/
   MemorApp.swift              App entry point, window scene definitions
-  ContentView.swift                 Main window shell: AppTab, AppNavigationState, ContentView, TabPageView
+  ContentView.swift                 Main window shell: AppTab, AppNavigationState, ContentView
   AppDatabase.swift                 Database class + init + CRUD + search parsing + SRS (large; incremental splits underway — see Database/)
-  Utilities.swift                   Cross-cutting helpers (QueryRenderContent etc.) that don't yet belong elsewhere; the display-field partial rendering lives here — `fieldDisplayRuns` (the rules: `<br>`→"; ", `<b>`/`<i>` styled and dropped, other tags dropped keeping inner text, self-closing tags vanish, entities literal) feeding `formatFieldDisplayValue` (AttributedString for rows), `fieldDisplayHTML` (escaped text + `<b>`/`<i>`, the Graph tooltips) and `fieldDisplayPlainText` (what ⌘F on the Graph matches)
+  Utilities.swift                   Cross-cutting helpers that don't yet belong elsewhere (the question/answer template substitution, `generatePreviewHTMLForQuestion`/`…ForAnswer`; `personDeletionConsequencesMessage`); the display-field partial rendering lives here — `fieldDisplayRuns` (the rules: `<br>`→"; ", `<b>`/`<i>` styled and dropped, other tags dropped keeping inner text, self-closing tags vanish, entities literal) feeding `formatFieldDisplayValue` (AttributedString for rows), `fieldDisplayHTML` (escaped text + `<b>`/`<i>`, the Graph tooltips) and `fieldDisplayPlainText` (what ⌘F on the Graph matches)
   AddInstanceWindowView.swift       AddInstanceWindowState (tab drafts + selection), EditInstanceWindowState, QueryPreviewWindowState, AddInstanceWindowView (tab container + tab-close/discard flow), EditInstanceWindowView
   SearchWindowView.swift            Unified "Search" window: SearchWindowState + SearchMode (Instances/Queries/Points & Boundaries), Shift+Tab to switch modes; Jump to Search Bar (`.searchFocusSearchBar`, ⌘S, via a `ShortcutActionsKeyHandler`) refocuses the box with the caret after its text (`searchFocusCaret = .end` + a fresh `searchFocusRequest`; the open-time and ⌘F focus requests set `.keep`)
   QueryPreviewWindowView.swift      Query preview WKWebView window. Quick Graph works here as in Study — ⌘G (the last-used option, or the defaults) and the right-click "Quick Graph" submenu on the previewed HTML query — on the previewed instance (`persistedInstanceID`: an Add-mode draft preview has nothing to graph; no kind gate, a map instance just gets the window's "no node" message)
@@ -97,7 +97,7 @@ Memor/
     ManageOfficesWindowView.swift   "Edit Offices" window: searchable office list w/ holder counts, add/delete (cascade warning), description editor
     ManageBoundariesWindowView.swift "Manage Boundaries" window (page-style: large title, rounded set cards, hover/right-click set rename + delete): GeoJSON upload, expandable per-set boundary lists, per-boundary rename (double-click or right-click → Rename…, row-scoped popover), success toasts; upload help sheet. Search field (`.findInList`, ⌘F) matches set names AND boundary names — all boundary names are loaded up front (no geometry) so collapsed sets are searchable; a set with matching boundaries auto-opens listing only the matches ("3 of 242 boundaries")
   MCP/
-    MCPConstants.swift              Host/port/path constants + memorDidChangeDatabase notification name
+    MCPConstants.swift              The loopback port + memorDidChangeDatabase notification name
     MCPHTTPListener.swift           Minimal HTTP/1.1 loopback listener (Network.framework) feeding StatelessHTTPServerTransport
     MemorMCPServer.swift            Lifecycle manager: starts Server + transport + listener, overrides Initialize handler
     MemorMCPTools.swift             Tool registration — one function per MCP tool, calls AppDatabase directly

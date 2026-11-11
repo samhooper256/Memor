@@ -36,7 +36,7 @@ struct InstanceEditorWindowView: View {
     // field area scrolls back to the top (the editor view survives window reopen).
     var openNonce: UUID? = nil
     let dismiss: DismissAction
-    let onEditSaved: ((Int64) -> Void)?
+    let onEditSaved: (() -> Void)?
     let onAddSaved: ((Int64) -> Void)?
     let onTypeChanged: ((Int64) -> Void)?
 
@@ -2985,7 +2985,7 @@ struct InstanceEditorWindowView: View {
                     forInstanceID: loadedInstanceID,
                     maxInterval: parsedMaxInterval
                 )
-                onEditSaved?(loadedInstanceID)
+                onEditSaved?()
                 dismiss()
             }
         } catch {
@@ -3075,7 +3075,7 @@ struct InstanceEditorWindowView: View {
                     instanceID: loadedInstanceID,
                     collectionIDs: draft.selectedCollectionIDs
                 )
-                onEditSaved?(loadedInstanceID)
+                onEditSaved?()
                 dismiss()
             }
         } catch {
@@ -3159,7 +3159,7 @@ struct InstanceEditorWindowView: View {
                     instanceID: loadedInstanceID,
                     collectionIDs: draft.selectedCollectionIDs
                 )
-                onEditSaved?(loadedInstanceID)
+                onEditSaved?()
                 dismiss()
             }
         } catch {
@@ -3734,7 +3734,7 @@ struct InstanceEditorWindowView: View {
                 addScrollNonce = UUID()
                 showToast(message: "Person added successfully.\(resetSuffix)", style: .success)
             case .edit:
-                onEditSaved?(result.instanceID)
+                onEditSaved?()
                 if result.resetQueryCount > 0 {
                     // The window stays interactive until the deferred dismiss
                     // below, and office stints are matched to drafts strictly

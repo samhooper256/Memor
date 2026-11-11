@@ -105,7 +105,6 @@ final class HyperlinkSearchController: ObservableObject {
         panel.makeKey()
 
         popupState.selectionContext = selectionContext
-        popupState.panel = panel
         self.panel = panel
     }
 
@@ -200,7 +199,6 @@ final class HyperlinkSearchPopupState: NSObject, ObservableObject, NSWindowDeleg
     let onSelectQuery: (Int64, Int64) -> Void
     let onClose: () -> Void
 
-    weak var panel: NSPanel?
     var selectionContext: HyperlinkSelectionContext?
     private var searchTask: Task<Void, Never>?
 
@@ -866,9 +864,7 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
             onMoveUp: onMoveUp,
             onSubmit: onSubmit,
             onToggleMode: onToggleMode,
-            onDeleteHighlighted: onDeleteHighlighted,
-            onManualFocus: onManualFocus,
-            onFocus: onFocus
+            onDeleteHighlighted: onDeleteHighlighted
         )
     }
 
@@ -884,9 +880,7 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
         textField.onMoveDown = onMoveDown
         textField.onMoveUp = onMoveUp
         textField.onSubmit = onSubmit
-        textField.onToggleMode = onToggleMode
         textField.onSwitchToPreFilters = onSwitchToPreFilters
-        textField.onDeleteHighlighted = onDeleteHighlighted
         textField.onManualFocus = onManualFocus
         textField.onFocus = onFocus
         context.coordinator.textField = textField
@@ -901,9 +895,7 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
         nsView.onMoveDown = onMoveDown
         nsView.onMoveUp = onMoveUp
         nsView.onSubmit = onSubmit
-        nsView.onToggleMode = onToggleMode
         nsView.onSwitchToPreFilters = onSwitchToPreFilters
-        nsView.onDeleteHighlighted = onDeleteHighlighted
         nsView.onManualFocus = onManualFocus
         nsView.onFocus = onFocus
         context.coordinator.applyFocusRequest(focusRequest)
@@ -917,8 +909,6 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
         let onSubmit: () -> Void
         let onToggleMode: () -> Void
         let onDeleteHighlighted: (() -> Bool)?
-        let onManualFocus: () -> Void
-        let onFocus: () -> Void
         weak var textField: HyperlinkSearchField?
         private var lastAppliedFocusRequest: UUID?
 
@@ -929,9 +919,7 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
             onMoveUp: @escaping () -> Bool,
             onSubmit: @escaping () -> Void,
             onToggleMode: @escaping () -> Void,
-            onDeleteHighlighted: (() -> Bool)?,
-            onManualFocus: @escaping () -> Void,
-            onFocus: @escaping () -> Void
+            onDeleteHighlighted: (() -> Bool)?
         ) {
             _text = text
             self.canMoveDownToResults = canMoveDownToResults
@@ -940,8 +928,6 @@ struct HyperlinkSearchTextField: NSViewRepresentable {
             self.onSubmit = onSubmit
             self.onToggleMode = onToggleMode
             self.onDeleteHighlighted = onDeleteHighlighted
-            self.onManualFocus = onManualFocus
-            self.onFocus = onFocus
         }
 
         func controlTextDidChange(_ obj: Notification) {
@@ -1017,9 +1003,7 @@ final class HyperlinkSearchField: NSTextField {
     var onMoveDown: (() -> Void)?
     var onMoveUp: (() -> Bool)?
     var onSubmit: (() -> Void)?
-    var onToggleMode: (() -> Void)?
     var onSwitchToPreFilters: (() -> Void)?
-    var onDeleteHighlighted: (() -> Bool)?
     var onManualFocus: (() -> Void)?
     var onFocus: (() -> Void)?
 
@@ -1077,81 +1061,6 @@ final class HyperlinkSearchField: NSTextField {
             onSubmit?()
         default:
             super.keyDown(with: event)
-        }
-    }
-}
-
-struct HyperlinkSearchPopupKeyHandler: NSViewRepresentable {
-    let isSearchFieldFocused: Bool
-    let onMoveDown: () -> Void
-    let onMoveUp: () -> Void
-    let onSubmit: () -> Void
-
-    func makeNSView(context: Context) -> KeyHandlingView {
-        let view = KeyHandlingView()
-        view.isSearchFieldFocused = isSearchFieldFocused
-        view.onMoveDown = onMoveDown
-        view.onMoveUp = onMoveUp
-        view.onSubmit = onSubmit
-        return view
-    }
-
-    func updateNSView(_ nsView: KeyHandlingView, context: Context) {
-        nsView.isSearchFieldFocused = isSearchFieldFocused
-        nsView.onMoveDown = onMoveDown
-        nsView.onMoveUp = onMoveUp
-        nsView.onSubmit = onSubmit
-    }
-
-    final class KeyHandlingView: NSView {
-        var isSearchFieldFocused = false
-        var onMoveDown: (() -> Void)?
-        var onMoveUp: (() -> Void)?
-        var onSubmit: (() -> Void)?
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
-            }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window else { return event }
-                guard !self.isSearchFieldFocused else { return event }
-                let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                guard modifiers.isEmpty else { return event }
-
-                if event.keyCode == 125 {
-                    self.onMoveDown?()
-                    return nil
-                }
-                if event.keyCode == 126 {
-                    self.onMoveUp?()
-                    return nil
-                }
-                if event.keyCode == 36 || event.keyCode == 76 {
-                    self.onSubmit?()
-                    return nil
-                }
-                return event
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
         }
     }
 }

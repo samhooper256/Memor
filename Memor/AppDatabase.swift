@@ -843,10 +843,6 @@ struct AppDatabase {
         }
     }
 
-    private static func standardizedPath(for url: URL) -> String {
-        url.standardizedFileURL.resolvingSymlinksInPath().path(percentEncoded: false)
-    }
-
     func updateStackName(id: Int64, name: String) throws {
         try dbQueue.write { db in
             try db.execute(
@@ -912,24 +908,6 @@ struct AppDatabase {
                     """,
                 arguments: [id]
             )
-        }
-    }
-
-    func fetchStacksLastUpdatedTimestamp() throws -> Date {
-        try dbQueue.read { db in
-            guard let timestampString = try String.fetchOne(
-                db,
-                sql: """
-                    SELECT value
-                    FROM globals
-                    WHERE name = ?
-                    """,
-                arguments: ["stacks_last_updated_timestamp"]
-            ), let timestamp = TimeInterval(timestampString) else {
-                throw DatabaseError(message: "Missing globals row for stacks_last_updated_timestamp.")
-            }
-
-            return Date(timeIntervalSince1970: timestamp)
         }
     }
 
@@ -2538,17 +2516,6 @@ struct AppDatabase {
         }
     }
 
-    func fetchQueryState(instanceID: Int64, queryTypeID: Int64) throws -> QueryState {
-        try dbQueue.read { db in
-            let raw = try Int.fetchOne(
-                db,
-                sql: "SELECT query_state FROM query WHERE instance_id = ? AND query_type_id = ?",
-                arguments: [instanceID, queryTypeID]
-            ) ?? 0
-            return QueryState(rawValue: raw) ?? .zero
-        }
-    }
-
     func fetchQueryIntervals(forInstanceID instanceID: Int64) throws -> [Int64: Int64] {
         try dbQueue.read { db in
             let rows = try Row.fetchAll(
@@ -4012,12 +3979,6 @@ struct AppDatabase {
         var reversePriority: Int = QUERY_PRIORITY_DEFAULT
     }
 
-    func fetchPointMapTypeID() throws -> Int64 {
-        try dbQueue.read { db in
-            try Self.fetchPointMapTypeID(db: db)
-        }
-    }
-
     private static func fetchPointMapTypeID(db: Database) throws -> Int64 {
         guard let typeID = try Int64.fetchOne(
             db,
@@ -4442,24 +4403,6 @@ struct AppDatabase {
         }
     }
 
-    func resetPointMapPointDueDates(pointIDs: [Int64]) throws {
-        guard !pointIDs.isEmpty else { return }
-        try dbQueue.write { db in
-            for pointID in pointIDs {
-                try db.execute(
-                    sql: """
-                        UPDATE pointmap_query
-                        SET query_state = 0,
-                            last_answered_timestamp = NULL,
-                            interval = 0
-                        WHERE point_id = ?
-                        """,
-                    arguments: [pointID]
-                )
-            }
-        }
-    }
-
     // Resets one direction's SRS state across many points at once and returns the
     // number of query rows actually reset. A pointmap_query row exists only for an
     // enabled direction, so the count reflects how many of the selected points have
@@ -4503,12 +4446,6 @@ struct AppDatabase {
     }
 
     // MARK: - BoundaryMap
-
-    func fetchBoundaryMapTypeID() throws -> Int64 {
-        try dbQueue.read { db in
-            try Self.fetchBoundaryMapTypeID(db: db)
-        }
-    }
 
     private static func fetchBoundaryMapTypeID(db: Database) throws -> Int64 {
         guard let typeID = try Int64.fetchOne(
@@ -4794,24 +4731,6 @@ struct AppDatabase {
         }
     }
 
-    func resetBoundaryMapDueDates(attachmentIDs: [Int64]) throws {
-        guard !attachmentIDs.isEmpty else { return }
-        try dbQueue.write { db in
-            for attachmentID in attachmentIDs {
-                try db.execute(
-                    sql: """
-                        UPDATE boundarymap_query
-                        SET query_state = 0,
-                            last_answered_timestamp = NULL,
-                            interval = 0
-                        WHERE attachment_id = ?
-                        """,
-                    arguments: [attachmentID]
-                )
-            }
-        }
-    }
-
     // Canonical on-disk value for a field. Text fields store their value verbatim;
     // boolean fields are stored as the strings "0"/"1", so any truthy input
     // ("1"/"true", case-insensitive) becomes "1" and everything else "0". This is
@@ -4975,32 +4894,6 @@ struct AppDatabase {
         if a.isPrimary != b.isPrimary { return a.isPrimary }
         if a.fieldDisplayIndex != b.fieldDisplayIndex { return a.fieldDisplayIndex < b.fieldDisplayIndex }
         return a.id < b.id
-    }
-
-    // Marks `fieldID` as the type's primary text field. Independent of display
-    // order: primary is tracked solely by is_primary, while field_display_index
-    // controls the (separately re-orderable) display order.
-    func setPrimaryField(fieldID: Int64, forTypeID typeID: Int64) throws {
-        try dbQueue.write { db in
-            // The primary field supplies node display chips/summaries, so it must
-            // be a text field — a boolean primary would render as "0"/"1".
-            let fieldTypeRaw = try String.fetchOne(
-                db,
-                sql: "SELECT field_type FROM field WHERE id = ? AND type_id = ?",
-                arguments: [fieldID, typeID]
-            )
-            if fieldTypeRaw == FieldKind.boolean.rawValue || fieldTypeRaw == FieldKind.sex.rawValue {
-                throw DatabaseError(message: "Only a text field can be the primary field.")
-            }
-            try db.execute(
-                sql: "UPDATE field SET is_primary = 0 WHERE type_id = ?",
-                arguments: [typeID]
-            )
-            try db.execute(
-                sql: "UPDATE field SET is_primary = 1 WHERE id = ? AND type_id = ?",
-                arguments: [fieldID, typeID]
-            )
-        }
     }
 
     // Persists a new display order for a type's text fields. `orderedFieldIDs`
@@ -5590,8 +5483,6 @@ struct AppDatabase {
         let pointID: Int64
         let instanceID: Int64
         let pointName: String
-        let latitude: Double
-        let longitude: Double
         let interval: Int64
         let lastAnsweredTimestamp: Int64?
         let queryState: Int
@@ -5614,7 +5505,6 @@ struct AppDatabase {
     nonisolated static let pointMapDirectionalFrom = """
         (
             SELECT p.id AS id, p.instance_id AS instance_id, p.name AS name,
-                   p.latitude AS latitude, p.longitude AS longitude,
                    q.interval AS interval, q.last_answered_timestamp AS last_answered_timestamp,
                    q.query_state AS query_state, q.is_reverse AS is_reverse,
                    q.priority AS priority
@@ -5635,11 +5525,6 @@ struct AppDatabase {
         """
 
     private struct PointMapInstanceSearchRow: FetchableRecord, Decodable {
-        let instanceID: Int64
-        let title: String
-    }
-
-    private struct PointMapGraphRow: FetchableRecord, Decodable {
         let instanceID: Int64
         let title: String
     }
@@ -5864,8 +5749,6 @@ struct AppDatabase {
                     pp.id AS pointID,
                     pp.instance_id AS instanceID,
                     pp.name AS pointName,
-                    pp.latitude AS latitude,
-                    pp.longitude AS longitude,
                     pp.interval AS interval,
                     pp.last_answered_timestamp AS lastAnsweredTimestamp,
                     pp.query_state AS queryState,

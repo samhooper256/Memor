@@ -17,9 +17,6 @@ import Foundation
 enum LinkShortcutKey: CaseIterable {
     case left, right
 
-    /// Matches the key codes used elsewhere (see KeyBinding.swift).
-    var keyCode: UInt16 { self == .left ? 123 : 124 }
-
     var displayName: String { self == .left ? "left" : "right" }
 
     static func fromKeyCode(_ keyCode: UInt16) -> LinkShortcutKey? {

@@ -107,7 +107,6 @@ final class EditInstanceWindowState: ObservableObject {
     @Published private(set) var requestedInstanceID: Int64?
     @Published private(set) var requestedAutoEditPointID: Int64?
     @Published private(set) var requestNonce = UUID()
-    @Published private(set) var latestSavedInstanceID: Int64?
     @Published private(set) var latestSaveNonce = UUID()
 
     func requestOpen(instanceID: Int64, autoEditPointID: Int64? = nil) {
@@ -116,8 +115,7 @@ final class EditInstanceWindowState: ObservableObject {
         requestNonce = UUID()
     }
 
-    func notifySaved(instanceID: Int64) {
-        latestSavedInstanceID = instanceID
+    func notifySaved() {
         latestSaveNonce = UUID()
     }
 }
@@ -300,9 +298,7 @@ struct EditInstanceWindowView: View {
             requestedAutoEditPointID: windowState.requestedAutoEditPointID,
             requestNonce: windowState.requestNonce,
             dismiss: dismiss,
-            onEditSaved: { instanceID in
-                windowState.notifySaved(instanceID: instanceID)
-            },
+            onEditSaved: { windowState.notifySaved() },
             onAddSaved: nil,
             onTypeChanged: nil
         )

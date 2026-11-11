@@ -82,10 +82,6 @@ final class StacksPageState: ObservableObject {
         averageQueryInterval = data.averageQueryInterval
     }
 
-    func loadLastUpdatedTimestamp(appDatabase: AppDatabase) async throws {
-        lastUpdatedTimestamp = try appDatabase.fetchStacksLastUpdatedTimestamp()
-    }
-
     func refreshQueryCounts(for stack: Stack, appDatabase: AppDatabase) async throws {
         queryCountsByStackID[stack.id] = try appDatabase.refreshStackQueryCounts(for: stack)
     }
@@ -321,25 +317,6 @@ private struct MainWindowQuerySearchShortcutHandler: NSViewRepresentable {
         }
     }
 }
-
-private struct TabPageView: View {
-    let title: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.largeTitle)
-                .fontWeight(.semibold)
-            Spacer()
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
-// MARK: - Graph Page
-
-
 
 #Preview {
     ContentView(appDatabase: try! AppDatabase())

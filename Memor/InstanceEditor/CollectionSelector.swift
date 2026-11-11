@@ -161,7 +161,6 @@ struct ScrollBubbleBlocker: NSViewRepresentable {
 }
 
 private final class ScrollBubbleBlockerView: NSView {
-    private weak var trackedScrollView: NSScrollView?
     private var monitor: Any?
 
     override func viewDidMoveToWindow() {
@@ -182,7 +181,6 @@ private final class ScrollBubbleBlockerView: NSView {
     private func installMonitor() {
         guard monitor == nil else { return }
         guard let scrollView = enclosingScrollView else { return }
-        trackedScrollView = scrollView
         let weakBox = WeakScrollViewBox()
         weakBox.value = scrollView
         monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
@@ -223,7 +221,6 @@ private final class ScrollBubbleBlockerView: NSView {
             NSEvent.removeMonitor(monitor)
         }
         monitor = nil
-        trackedScrollView = nil
     }
 }
 

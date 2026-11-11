@@ -2,19 +2,13 @@
 //  PointMapQueryView.swift
 //  Memor
 //
-//  Map-based query rendering: marker view, pan/zoom map canvas, and content-wrapper helpers.
+//  Map-based query rendering: HTML point names, marker view, pan/zoom map canvas.
 //
 
 import AppKit
 import CoreLocation
 import MapKit
 import SwiftUI
-
-enum QueryRenderContent {
-    case html(question: String, answer: String, revealAnswer: Bool)
-    case pointMap(PointMapStudyPayload, revealName: Bool)
-    case boundaryMap(BoundaryMapStudyPayload, revealName: Bool)
-}
 
 // MARK: - HTML point names
 
@@ -125,25 +119,6 @@ private func decodePointNameEntity(_ entity: String) -> String? {
     }
     guard let scalarValue, let scalar = Unicode.Scalar(scalarValue) else { return nil }
     return String(Character(scalar))
-}
-
-struct QueryContentView: View {
-    let content: QueryRenderContent
-    var disableUserInteraction: Bool = false
-    var onInstanceLinkActivated: ((Int64) -> Void)? = nil
-
-    var body: some View {
-        switch content {
-        case .html(_, _, _):
-            // Callers pre-render HTML via buildRenderedAnswerHTML/buildRenderedQuestionHTML
-            // and pass the result through pointMapHTML path; this case is not used currently.
-            EmptyView()
-        case .pointMap(let payload, let revealName):
-            PointMapQueryView(payload: payload, revealName: revealName)
-        case .boundaryMap(let payload, let revealName):
-            BoundaryMapQueryView(payload: payload, revealName: revealName)
-        }
-    }
 }
 
 struct MapPointMarker: View {
@@ -690,7 +665,7 @@ private struct PointMapMKMapView: NSViewRepresentable {
             userInfo: nil
         ))
 
-        applyAnnotations(to: mapView, coordinator: context.coordinator)
+        applyAnnotations(to: mapView)
         applyOverlays(to: mapView, coordinator: context.coordinator)
         context.coordinator.reportAnswerPosition()
 
@@ -721,7 +696,7 @@ private struct PointMapMKMapView: NSViewRepresentable {
             mapView.setRegion(region, animated: false)
         }
 
-        applyAnnotations(to: mapView, coordinator: coordinator)
+        applyAnnotations(to: mapView)
         applyOverlays(to: mapView, coordinator: coordinator)
         coordinator.reportAnswerPosition()
     }
@@ -738,7 +713,7 @@ private struct PointMapMKMapView: NSViewRepresentable {
         return payload.points
     }
 
-    private func applyAnnotations(to mapView: MKMapView, coordinator: Coordinator) {
+    private func applyAnnotations(to mapView: MKMapView) {
         let visible = visiblePoints
         let visibleIDs = Set(visible.map { $0.id })
 
