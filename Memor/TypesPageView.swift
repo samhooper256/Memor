@@ -8,7 +8,6 @@
 import AppKit
 import GRDB
 import SwiftUI
-import WebKit
 
 struct TypesPageView: View {
     @Environment(\.openWindow) private var openWindow

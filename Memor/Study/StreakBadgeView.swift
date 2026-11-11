@@ -72,7 +72,6 @@
 //  five axes, ten spikes each — and >= 100 stays at the 100 badge.
 //
 
-import AppKit
 import SwiftUI
 
 struct StreakBadgeView: View {

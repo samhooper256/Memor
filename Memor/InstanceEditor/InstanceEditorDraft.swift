@@ -9,7 +9,6 @@
 //  @State names so the view reads naturally as `draft.fieldValues` etc.
 //
 
-import AppKit
 import Combine
 import CoreLocation
 import Foundation

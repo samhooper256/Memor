@@ -8,7 +8,6 @@
 
 import Combine
 import Foundation
-import SwiftUI
 
 final class ShortcutSettings: ObservableObject {
     static let shared = ShortcutSettings()

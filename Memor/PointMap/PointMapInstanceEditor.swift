@@ -9,8 +9,6 @@
 
 import AppKit
 import Combine
-import CoreLocation
-import MapKit
 import SwiftUI
 
 struct PointMapPointDraftEntry: Identifiable, Hashable {

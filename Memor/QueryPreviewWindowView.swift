@@ -8,7 +8,6 @@
 import AppKit
 import Combine
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct QueryPreviewWindowView: View {
     @EnvironmentObject private var windowState: QueryPreviewWindowState

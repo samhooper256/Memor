@@ -5,13 +5,8 @@
 //  Created by Codex on 4/1/26.
 //
 
-import AppKit
-import CoreLocation
 import Foundation
-import MapKit
 import SwiftUI
-import UniformTypeIdentifiers
-import WebKit
 
 // Pure string formatting, so callable from database read/write closures
 // (makePersonStudyQuery builds the answer inside one).

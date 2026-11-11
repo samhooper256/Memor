@@ -6,11 +6,8 @@
 //  instance editor.
 //
 
-import AppKit
-import Combine
 import CoreLocation
 import Foundation
-import MapKit
 import SwiftUI
 
 struct BoundaryMapAttachmentDraft: Identifiable, Hashable {

@@ -9,7 +9,6 @@
 //  The models and their persistence live in Shared/GraphSettingsStore.swift.
 //
 
-import AppKit
 import SwiftUI
 
 struct GraphSettingsWindowView: View {

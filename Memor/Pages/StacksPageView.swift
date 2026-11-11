@@ -5,7 +5,6 @@
 //  Stacks page: list of stacks, stack row with per-color query counts, and stack detail view.
 //
 
-import AppKit
 import SwiftUI
 
 struct StacksPageView: View {

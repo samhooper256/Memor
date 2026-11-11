@@ -10,7 +10,6 @@
 //  bare name (free text for someone without an instance).
 //
 
-import AppKit
 import SwiftUI
 
 struct PersonSlotsEditor: View {

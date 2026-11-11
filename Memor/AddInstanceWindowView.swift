@@ -7,10 +7,7 @@
 
 import AppKit
 import Combine
-import CoreLocation
-import MapKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 @MainActor
 final class AddInstanceWindowState: ObservableObject {

@@ -16,7 +16,6 @@
 //
 
 import AppKit
-import SwiftUI
 
 /// Whether the app window with this scene id (or, failing that, this title)
 /// is open. A minimized window counts: it still holds its (possibly unsaved)

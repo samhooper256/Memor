@@ -5,10 +5,8 @@
 //  Created by Sam Hooper on 4/1/26.
 //
 
-import AppKit
 import Combine
 import SwiftUI
-import WebKit
 
 enum AppTab: Int, CaseIterable, Identifiable {
     case stacks
