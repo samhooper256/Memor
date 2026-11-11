@@ -1,9 +1,9 @@
 import Foundation
 
 enum MCPConstants {
-    static let host = "127.0.0.1"
+    /// The loopback port the in-app listener binds; the `memor-mcp` helper
+    /// (a separate target with its own copy) connects to it.
     static let port: Int = 51745
-    static let httpPath = "/mcp"
 }
 
 extension Notification.Name {

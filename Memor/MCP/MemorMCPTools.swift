@@ -996,19 +996,6 @@ enum MemorMCPTools {
         throw MemorMCPToolError(message: "Every entry in `\(argumentLabel)` must be an instance id, a name string, or {\"instance_id\"}/{\"name\"}.")
     }
 
-    /// Parses an optional array of person list entries (nil = key absent).
-    private static func parsePersonRefArray(
-        _ item: [String: Value],
-        key: String,
-        label: String
-    ) throws -> [PersonRef]? {
-        guard let value = item[key] else { return nil }
-        guard let values = value.arrayValue else {
-            throw MemorMCPToolError(message: "`\(label).\(key)` must be an array of instance ids and/or name strings.")
-        }
-        return try values.map { try parsePersonListRef($0, argumentLabel: "\(label).\(key)") }
-    }
-
     /// Parses one succession entry: an integer instance id (stint resolved at
     /// save — AUTO-ADD / single stint / error when ambiguous), a bare-name
     /// string, or an object form; {"instance_id", "person_office_id"} names a
@@ -4351,15 +4338,6 @@ private extension [String: Value] {
             out[k] = s
         }
         return out
-    }
-
-    func optionalValueObject(_ key: String) throws -> [String: Value]? {
-        guard let v = self[key] else { return nil }
-        if v.isNull { return nil }
-        guard let obj = v.objectValue else {
-            throw MemorMCPToolError(message: "Argument `\(key)` must be an object.")
-        }
-        return obj
     }
 
     func optionalInt64(_ key: String) throws -> Int64? {

@@ -5,10 +5,10 @@ import MCP
 final class MemorMCPServer {
     private let appDatabase: AppDatabase
     private let logger = Logger(label: "com.sam.Memor.mcp")
+    // Held for the app's lifetime — the server is never stopped. The listener
+    // owns the transport.
     private var server: Server?
-    private var transport: StatelessHTTPServerTransport?
     private var listener: MCPHTTPListener?
-    private var startTask: Task<Void, Never>?
 
     init(appDatabase: AppDatabase) {
         self.appDatabase = appDatabase
@@ -30,10 +30,9 @@ final class MemorMCPServer {
         )
 
         self.server = server
-        self.transport = transport
         self.listener = listener
 
-        startTask = Task { [appDatabase, logger] in
+        Task { [appDatabase, logger] in
             await MemorMCPTools.register(on: server, appDatabase: appDatabase)
             do {
                 try await server.start(transport: transport)
@@ -67,19 +66,6 @@ final class MemorMCPServer {
             } catch {
                 logger.error("MCP HTTP listener failed: \(error)")
             }
-        }
-    }
-
-    func stop() {
-        listener?.stop()
-        let server = self.server
-        self.listener = nil
-        self.transport = nil
-        self.server = nil
-        self.startTask?.cancel()
-        self.startTask = nil
-        Task {
-            await server?.stop()
         }
     }
 }

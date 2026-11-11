@@ -50,11 +50,6 @@ final class MCPHTTPListener {
         listener.start(queue: .global(qos: .userInitiated))
     }
 
-    func stop() {
-        listener?.cancel()
-        listener = nil
-    }
-
     private func accept(_ connection: NWConnection) {
         connection.start(queue: .global(qos: .userInitiated))
         let transport = self.transport
