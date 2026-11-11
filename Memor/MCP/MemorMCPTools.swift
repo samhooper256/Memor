@@ -1907,9 +1907,9 @@ enum MemorMCPTools {
         if instanceIDs.isEmpty {
             throw MemorMCPToolError(message: "`instance_ids` must contain at least one instance ID.")
         }
-        for instanceID in instanceIDs {
-            try appDatabase.addInstance(instanceID, toCollectionID: collectionID)
-        }
+        // One transaction: an unknown instance id fails the whole call with
+        // nothing added, rather than leaving the earlier ids committed.
+        try appDatabase.addInstances(instanceIDs, toCollectionID: collectionID)
         postDatabaseChange()
         return OkDTO()
     }
@@ -2110,7 +2110,8 @@ enum MemorMCPTools {
 
     // MARK: - SRS maintenance tools
 
-    // Both callers pass a non-empty list (they branch on emptiness first).
+    // Parsing only — callers run it before their first write, so a malformed
+    // item rejects the whole request. An empty list parses to no pairs.
     private static func parseQueryPairs(_ items: [[String: Value]], argumentLabel: String) throws -> [(instanceID: Int64, queryTypeID: Int64)] {
         try items.enumerated().map { index, item in
             do {
@@ -2145,9 +2146,15 @@ enum MemorMCPTools {
         queryItems: [[String: Value]]?,
         appDatabase: AppDatabase
     ) throws -> OkDTO {
+        // The person and standard resets are separate transactions; if the
+        // second fails, the first is already committed and the UI still has
+        // to hear about it.
+        var didWrite = false
+        defer { if didWrite { postDatabaseChange() } }
         switch (search, queryItems) {
         case (let search?, nil):
             try appDatabase.resetQueryDueDates(query: search)
+            didWrite = true
         case (nil, let items?):
             var personTargets: [QueryTarget] = []
             var standardItems: [[String: Value]] = []
@@ -2174,17 +2181,20 @@ enum MemorMCPTools {
                     standardItems.append(item)
                 }
             }
+            // Parsed before the first write: a malformed standard item must
+            // not leave the person resets committed behind an error.
+            let pairs = try parseQueryPairs(standardItems, argumentLabel: "queries")
             if !personTargets.isEmpty {
                 try appDatabase.resetQueryDueDates(targets: personTargets)
+                didWrite = true
             }
-            if !standardItems.isEmpty {
-                let pairs = try parseQueryPairs(standardItems, argumentLabel: "queries")
+            if !pairs.isEmpty {
                 try appDatabase.resetQueryDueDates(instanceIDAndQueryTypeIDPairs: pairs)
+                didWrite = true
             }
         default:
             throw MemorMCPToolError(message: "Provide exactly one of `search` or `queries`.")
         }
-        postDatabaseChange()
         return OkDTO()
     }
 
@@ -2214,6 +2224,8 @@ enum MemorMCPTools {
                 standardItems.append(item)
             }
         }
+        // Everything is validated before the first write, so a bad item
+        // rejects the whole request with nothing changed.
         for item in personItems {
             // The built-in query list validates the instance is a Person and
             // that the partnership/office holding belongs to it.
@@ -2226,17 +2238,6 @@ enum MemorMCPTools {
                     ?? ""
                 throw MemorMCPToolError(message: "Instance \(item.instanceID) has no built-in query \(item.kind.rawValue)\(discriminator).")
             }
-            try appDatabase.setPersonQueryEnabled(
-                instanceID: item.instanceID,
-                kind: item.kind,
-                partnershipID: item.partnershipID,
-                officeID: item.officeID,
-                enabled: enabled
-            )
-        }
-        if standardItems.isEmpty {
-            postDatabaseChange()
-            return OkDTO()
         }
         let pairs = try parseQueryPairs(standardItems, argumentLabel: "queries")
         if enabled {
@@ -2263,13 +2264,31 @@ enum MemorMCPTools {
                     throw MemorMCPToolError(message: "Query type \(pair.queryTypeID) does not belong to instance \(pair.instanceID)'s type.")
                 }
             }
+        }
+
+        // The writes are separate transactions; if one fails, the earlier
+        // ones are already committed and the UI still has to hear about it.
+        var didWrite = false
+        defer { if didWrite { postDatabaseChange() } }
+        for item in personItems {
+            try appDatabase.setPersonQueryEnabled(
+                instanceID: item.instanceID,
+                kind: item.kind,
+                partnershipID: item.partnershipID,
+                officeID: item.officeID,
+                enabled: enabled
+            )
+            didWrite = true
+        }
+        if enabled {
             for pair in pairs {
                 try appDatabase.setQueryEnabled(true, instanceID: pair.instanceID, queryTypeID: pair.queryTypeID)
+                didWrite = true
             }
-        } else {
+        } else if !pairs.isEmpty {
             try appDatabase.disableQueries(instanceIDAndQueryTypeIDPairs: pairs)
+            didWrite = true
         }
-        postDatabaseChange()
         return OkDTO()
     }
 
