@@ -2535,22 +2535,42 @@ struct AppDatabase {
 
     func fetchQueryTypes(forTypeID typeID: Int64) throws -> [QueryType] {
         try dbQueue.read { db in
-            try QueryType.fetchAll(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        question_html AS questionHTML,
-                        answer_html AS answerHTML
-                    FROM query_type
-                    WHERE type_id = ?
-                    ORDER BY name COLLATE NOCASE, id
-                    """,
-                arguments: [typeID]
-            )
+            try Self.fetchQueryTypes(db: db, typeID: typeID)
         }
+    }
+
+    nonisolated private static let queryTypeSelectSQL = """
+        SELECT
+            id,
+            type_id AS typeID,
+            name,
+            question_html AS questionHTML,
+            answer_html AS answerHTML
+        FROM query_type
+        """
+
+    /// A type's query types, by name.
+    nonisolated private static func fetchQueryTypes(db: Database, typeID: Int64) throws -> [QueryType] {
+        try QueryType.fetchAll(
+            db,
+            sql: """
+                \(queryTypeSelectSQL)
+                WHERE type_id = ?
+                ORDER BY name COLLATE NOCASE, id
+                """,
+            arguments: [typeID]
+        )
+    }
+
+    nonisolated private static func fetchQueryType(db: Database, queryTypeID: Int64) throws -> QueryType? {
+        try QueryType.fetchOne(
+            db,
+            sql: """
+                \(queryTypeSelectSQL)
+                WHERE id = ?
+                """,
+            arguments: [queryTypeID]
+        )
     }
 
     func fetchTypeInstancesPageData(
@@ -2601,21 +2621,7 @@ struct AppDatabase {
                 throw DatabaseError(message: "Type is missing a field with display_index = 1.")
             }
 
-            let queryTypes = try QueryType.fetchAll(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        question_html AS questionHTML,
-                        answer_html AS answerHTML
-                    FROM query_type
-                    WHERE type_id = ?
-                    ORDER BY name COLLATE NOCASE, id
-                    """,
-                arguments: [typeID]
-            )
+            let queryTypes = try Self.fetchQueryTypes(db: db, typeID: typeID)
 
             let tableName = "\"type\(typeID)\""
             let tableAlias = "instance_table"
@@ -3300,20 +3306,7 @@ struct AppDatabase {
     /// question/answer HTML verbatim, under the same type.
     func duplicateQueryType(sourceQueryTypeID: Int64, name: String) throws -> QueryType {
         try dbQueue.write { db in
-            guard let source = try QueryType.fetchOne(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        question_html AS questionHTML,
-                        answer_html AS answerHTML
-                    FROM query_type
-                    WHERE id = ?
-                    """,
-                arguments: [sourceQueryTypeID]
-            ) else {
+            guard let source = try Self.fetchQueryType(db: db, queryTypeID: sourceQueryTypeID) else {
                 throw DatabaseError(message: "Source query type not found.")
             }
 
@@ -4748,20 +4741,7 @@ struct AppDatabase {
 
     func fetchQueryType(queryTypeID: Int64) throws -> QueryType? {
         try dbQueue.read { db in
-            try QueryType.fetchOne(
-                db,
-                sql: """
-                    SELECT
-                        id,
-                        type_id AS typeID,
-                        name,
-                        question_html AS questionHTML,
-                        answer_html AS answerHTML
-                    FROM query_type
-                    WHERE id = ?
-                    """,
-                arguments: [queryTypeID]
-            )
+            try Self.fetchQueryType(db: db, queryTypeID: queryTypeID)
         }
     }
 
