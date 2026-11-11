@@ -618,15 +618,7 @@ private struct AddPointPopupView: View {
         .onChange(of: state.errorMessage) { _, _ in
             state.panelContentDidResize()
         }
-        .background {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color(nsColor: .windowBackgroundColor))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
-                }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .popupPanelChrome(fill: .windowBackgroundColor)
         .background {
             WindowKeyCommandHandler(
                 onEscape: {
@@ -636,10 +628,8 @@ private struct AddPointPopupView: View {
                     }
                 },
                 onCommandReturn: state.submit,
-                onCommandS: nil,
                 onCommandB: { state.wrapNameSelection(openTag: "<b>", closeTag: "</b>") },
-                onCommandI: { state.wrapNameSelection(openTag: "<i>", closeTag: "</i>") },
-                onCommandO: nil
+                onCommandI: { state.wrapNameSelection(openTag: "<i>", closeTag: "</i>") }
             )
         }
     }

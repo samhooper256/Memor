@@ -144,23 +144,9 @@ struct TableSizePickerView: View {
             .padding(.horizontal, 12)
             .padding(.bottom, 12)
         }
+        .popupPanelChrome()
         .background {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color(nsColor: .controlBackgroundColor))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
-                }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .background {
-            WindowKeyCommandHandler(
-                onEscape: state.close,
-                onCommandReturn: nil,
-                onCommandS: nil,
-                onCommandI: nil,
-                onCommandO: nil
-            )
+            WindowKeyCommandHandler(onEscape: state.close)
             TableSizePickerReturnHandler(onReturn: state.insertFromTextFields)
         }
         .onAppear {

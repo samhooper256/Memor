@@ -122,13 +122,7 @@ struct QueryPreviewWindowView: View {
         }
         .frame(minWidth: 500, minHeight: 500)
         .background {
-            WindowKeyCommandHandler(
-                onEscape: { dismiss() },
-                onCommandReturn: nil,
-                onCommandS: nil,
-                onCommandI: nil,
-                onCommandO: nil
-            )
+            WindowKeyCommandHandler(onEscape: { dismiss() })
             QueryPreviewKeyHandler(
                 shortcutSettings: shortcutSettings,
                 onBack: goBack,

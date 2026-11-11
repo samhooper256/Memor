@@ -47,6 +47,22 @@ final class HyperlinkSearchPanel: NSPanel {
     }
 }
 
+extension View {
+    /// The rounded body of a HyperlinkSearchPanel popup: an 8pt-cornered fill
+    /// with a hairline border, clipped to the same shape.
+    func popupPanelChrome(fill: NSColor = .controlBackgroundColor) -> some View {
+        background {
+            RoundedRectangle(cornerRadius: 8)
+                .fill(Color(nsColor: fill))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
+                }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 enum HyperlinkSearchMode: Hashable {
     case instances
     case queries
@@ -587,24 +603,12 @@ struct HyperlinkSearchPopupView: View {
                 preFiltersPage
             }
         }
-        .background {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color(nsColor: .controlBackgroundColor))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
-                }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .popupPanelChrome()
         .background {
             WindowKeyCommandHandler(
                 // Escape on the Pre-Filters page returns to the Link page; on the Link
                 // page it closes the popup.
-                onEscape: { state.page == .preFilters ? state.returnToLinkPage() : state.close() },
-                onCommandReturn: nil,
-                onCommandS: nil,
-                onCommandI: nil,
-                onCommandO: nil
+                onEscape: { state.page == .preFilters ? state.returnToLinkPage() : state.close() }
             )
         }
         .onAppear {

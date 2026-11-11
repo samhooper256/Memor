@@ -389,14 +389,6 @@ private struct PickerPanelView: View {
         }
         .padding(12)
         .frame(width: 300)
-        .background {
-            RoundedRectangle(cornerRadius: 8)
-                .fill(Color(nsColor: .windowBackgroundColor))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.secondary.opacity(0.2), lineWidth: 1)
-                }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .popupPanelChrome(fill: .windowBackgroundColor)
     }
 }

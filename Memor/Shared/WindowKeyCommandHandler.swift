@@ -9,12 +9,14 @@ import AppKit
 import SwiftUI
 
 struct WindowKeyCommandHandler: NSViewRepresentable {
+    // Every chord below is CONSUMED in the hosting window whether or not its
+    // handler is set — an Escape-only use still swallows ⌘S, ⌘B, ….
     let onEscape: () -> Void
-    let onCommandReturn: (() -> Void)?
-    let onCommandS: (() -> Void)?
+    var onCommandReturn: (() -> Void)? = nil
+    var onCommandS: (() -> Void)? = nil
     var onCommandB: (() -> Void)? = nil
-    let onCommandI: (() -> Void)?
-    let onCommandO: (() -> Void)?
+    var onCommandI: (() -> Void)? = nil
+    var onCommandO: (() -> Void)? = nil
     var onCommandJ: (() -> Void)? = nil
     var onCommandL: (() -> Void)? = nil
     var onCommandT: (() -> Void)? = nil

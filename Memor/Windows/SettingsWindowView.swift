@@ -81,11 +81,7 @@ struct SettingsWindowView: View {
                     } else {
                         dismiss()
                     }
-                },
-                onCommandReturn: nil,
-                onCommandS: nil,
-                onCommandI: nil,
-                onCommandO: nil
+                }
             )
         }
         .alert("Reset all shortcuts?", isPresented: $showResetAllAlert) {
