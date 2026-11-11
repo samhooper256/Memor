@@ -161,7 +161,8 @@ struct QuickGraphWindowView: View {
             // As on the Graph tab: progress only for data the page hasn't laid
             // out yet — the page reports it, and a reload of the same
             // component triggers no layout, so nothing would clear it.
-            layoutProgress = (!component.nodes.isEmpty && component != graphData) ? 0 : nil
+            // (A component always holds at least the instance's own node.)
+            layoutProgress = component != graphData ? 0 : nil
             graphData = component
         } catch {
             graphData = nil

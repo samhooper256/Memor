@@ -35,16 +35,10 @@ func applySearchQueryHighlighting(to textStorage: NSTextStorage, baseFont: NSFon
 
     // Argument-less flag components (blue). `:noqueries` is instance-search only;
     // `:new` is query-search only.
-    if highlightsNoQueries {
-        searchFlagRegex.enumerateMatches(in: string, range: fullRange) { match, _, _ in
-            guard let match else { return }
-            textStorage.addAttribute(.foregroundColor, value: NSColor.systemBlue, range: match.range)
-        }
-    } else {
-        searchNewFlagRegex.enumerateMatches(in: string, range: fullRange) { match, _, _ in
-            guard let match else { return }
-            textStorage.addAttribute(.foregroundColor, value: NSColor.systemBlue, range: match.range)
-        }
+    let flagRegex = highlightsNoQueries ? searchFlagRegex : searchNewFlagRegex
+    flagRegex.enumerateMatches(in: string, range: fullRange) { match, _, _ in
+        guard let match else { return }
+        textStorage.addAttribute(.foregroundColor, value: NSColor.systemBlue, range: match.range)
     }
 
     // Logical operators (green)

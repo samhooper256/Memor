@@ -227,10 +227,6 @@ enum PreviewHTMLValidator {
             let isClosingTag = match.range(at: 1).location != NSNotFound
             let isSelfClosingTag = fullTag.hasSuffix("/>")
 
-            if fullTag.hasPrefix("<!--") || fullTag.hasPrefix("<!") || fullTag.hasPrefix("<?") {
-                continue
-            }
-
             if isClosingTag {
                 guard let lastTag = stack.popLast() else {
                     throw PreviewRenderError.invalidHTML("Unexpected closing tag </\(tagName)>.")

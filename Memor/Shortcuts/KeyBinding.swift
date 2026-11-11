@@ -38,19 +38,11 @@ struct KeyBinding: Codable, Equatable, Hashable {
         case "RightArrow": return .rightArrow
         case "UpArrow": return .upArrow
         case "DownArrow": return .downArrow
-        case "Comma": return KeyEquivalent(",")
-        case "Period": return KeyEquivalent(".")
-        case "Slash": return KeyEquivalent("/")
-        case "Backtick": return KeyEquivalent("`")
-        case "Minus": return KeyEquivalent("-")
-        case "Equal": return KeyEquivalent("=")
-        case "LeftBracket": return KeyEquivalent("[")
-        case "RightBracket": return KeyEquivalent("]")
-        case "Backslash": return KeyEquivalent("\\")
-        case "Semicolon": return KeyEquivalent(";")
-        case "Quote": return KeyEquivalent("'")
         default:
-            if let scalar = key.unicodeScalars.first, key.count == 1 {
+            // A punctuation name ("Slash") stands for its character; a
+            // letter or digit is stored as itself.
+            let token = Self.punctuationCharacter(for: key) ?? key
+            if let scalar = token.unicodeScalars.first, token.count == 1 {
                 return KeyEquivalent(Character(scalar).lowercased().first ?? Character(scalar))
             }
             return KeyEquivalent(Character("?"))
@@ -71,7 +63,6 @@ struct KeyBinding: Codable, Equatable, Hashable {
 
     private var keyDisplayName: String {
         switch key {
-        case "Space": return "Space"
         case "Return": return "⏎"
         case "Escape": return "⎋"
         case "Tab": return "⇥"
@@ -80,18 +71,9 @@ struct KeyBinding: Codable, Equatable, Hashable {
         case "RightArrow": return "→"
         case "UpArrow": return "↑"
         case "DownArrow": return "↓"
-        case "Comma": return ","
-        case "Period": return "."
-        case "Slash": return "/"
-        case "Backtick": return "`"
-        case "Minus": return "-"
-        case "Equal": return "="
-        case "LeftBracket": return "["
-        case "RightBracket": return "]"
-        case "Backslash": return "\\"
-        case "Semicolon": return ";"
-        case "Quote": return "'"
-        default: return key
+        // Punctuation shows as its character; everything else ("Space", a
+        // letter, a digit) as stored.
+        default: return Self.punctuationCharacter(for: key) ?? key
         }
     }
 

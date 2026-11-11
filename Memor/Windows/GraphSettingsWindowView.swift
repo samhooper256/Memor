@@ -3,8 +3,9 @@
 //  Memor
 //
 //  The Graph tab's settings window, opened from the gear between the Search
-//  button and the Layout picker (or ⌘S on the tab). Three sections: the
-//  per-role node colours, the ordered markup layers, and the saved presets.
+//  button and the Layout picker (or ⌘S on the tab). Four sections: Display
+//  (the session-only Info mode checkbox), the per-role node colours, the
+//  ordered markup layers, and the saved presets.
 //  The models and their persistence live in Shared/GraphSettingsStore.swift.
 //
 

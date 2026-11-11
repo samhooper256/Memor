@@ -223,7 +223,6 @@ struct QuickGraphSettings {
 struct QuickGraphMenuEntry {
     var selection: QuickGraphSelection
     var title: String
-    var isLastUsed: Bool
 }
 
 /// The markup layers resolved against a graph's nodes: each enabled layer
@@ -358,10 +357,10 @@ final class GraphSettingsStore: ObservableObject {
         let lastUsed = quickGraphLastUsed.flatMap { used in ordered.first { $0.selection == used } }
         var entries: [QuickGraphMenuEntry] = []
         if let lastUsed {
-            entries.append(QuickGraphMenuEntry(selection: lastUsed.selection, title: "\(lastUsed.title) [last used]", isLastUsed: true))
+            entries.append(QuickGraphMenuEntry(selection: lastUsed.selection, title: "\(lastUsed.title) [last used]"))
         }
         for option in ordered where option.selection != lastUsed?.selection {
-            entries.append(QuickGraphMenuEntry(selection: option.selection, title: option.title, isLastUsed: false))
+            entries.append(QuickGraphMenuEntry(selection: option.selection, title: option.title))
         }
         return entries
     }

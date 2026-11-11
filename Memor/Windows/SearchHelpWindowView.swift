@@ -4,11 +4,12 @@
 //
 //  Lightweight reference windows listing the search-query components, color-coded
 //  to match the live highlighting in the search fields. Opened from the help
-//  buttons next to the Search Instances / Search Queries boxes.
+//  button beside the Search window's box — one window per mode (Instances,
+//  Queries, Points & Boundaries).
 //
-//  The two searches share almost all components; only instance search supports
-//  the instance-only `:noqueries` flag, so each window gets its own component
-//  list and the query-search window omits it.
+//  Instance and query search share most components; `:noqueries` is
+//  instance-only and `:new` query-only, so each has its own component list.
+//  Point and boundary search has a restricted list of its own.
 //
 
 import SwiftUI

@@ -9,8 +9,11 @@ import AppKit
 import SwiftUI
 
 struct WindowKeyCommandHandler: NSViewRepresentable {
-    // Every chord below is CONSUMED in the hosting window whether or not its
-    // handler is set — an Escape-only use still swallows ⌘S, ⌘B, ….
+    // Escape and the fixed chords (⌘Return, ⌘S, ⌘B, ⌘I, Insert Image/⌘O, ⌘J,
+    // ⌘L, ⌘T) are CONSUMED in the hosting window whether or not their handler
+    // is set — an Escape-only use still swallows ⌘S, ⌘B, …. The two
+    // ShortcutSettings-bound actions at the end (onFocusCollectionSearch,
+    // onOpenPriorityMenu) are matched only when their handler is set.
     let onEscape: () -> Void
     var onCommandReturn: (() -> Void)? = nil
     var onCommandS: (() -> Void)? = nil
