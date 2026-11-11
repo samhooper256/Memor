@@ -134,15 +134,15 @@ final class MCPHTTPListener {
 
     private static func receive(from connection: NWConnection, maximumLength: Int) async throws -> Data {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Data, Error>) in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: max(1, maximumLength)) { data, _, isComplete, error in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: max(1, maximumLength)) { data, _, _, error in
                 if let error = error {
                     continuation.resume(throwing: error)
                     return
                 }
+                // No bytes — the connection completed, or an empty read — is
+                // an empty chunk either way.
                 if let data = data, !data.isEmpty {
                     continuation.resume(returning: data)
-                } else if isComplete {
-                    continuation.resume(returning: Data())
                 } else {
                     continuation.resume(returning: Data())
                 }

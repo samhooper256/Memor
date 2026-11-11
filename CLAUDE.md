@@ -360,9 +360,9 @@ Claude Desktop  ──stdio JSON-RPC──▶  memor-mcp  ──HTTP /mcp──�
 
 Edit [Memor/MCP/MemorMCPTools.swift](Memor/MCP/MemorMCPTools.swift):
 
-1. Add a `Tool(...)` entry to the `tools` array in `register(on:appDatabase:)` with a JSON schema for its args.
-2. Add a `case` to the `withMethodHandler(CallTool.self)` dispatch that decodes the args, calls `AppDatabase`, and returns `CallTool.Result(content: [.text(text: jsonResult, annotations: nil, _meta: nil)])`.
-3. If the tool writes to the DB, post `NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)` on `MainActor` after the write.
+1. Add a `Tool(...)` entry to the array `allTools()` returns, with a JSON schema for its args.
+2. Add a `case` to `dispatch(name:arguments:appDatabase:)` that decodes the args (the `[String: Value]` `require…`/`optional…` helpers), calls `AppDatabase`, and returns `try jsonResult(dto)` for an `Encodable` result. Throw `MemorMCPToolError(message:)` for a bad request — `register` turns it (and `DatabaseError` messages) into an `isError` result.
+3. If the tool writes to the DB, call `postDatabaseChange()` after the write (it posts `memorDidChangeDatabase`).
 
 No changes to `MemorMCPServer`, the helper, or the listener are needed — new tools are a pure addition inside `MemorMCPTools.swift`.
 

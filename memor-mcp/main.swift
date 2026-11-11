@@ -155,9 +155,6 @@ func performHTTPPost(body: Data) throws -> HTTPResult {
         }
         if n == 0 { break } // clean close
         if n < 0 {
-            if errno == EAGAIN || errno == EWOULDBLOCK {
-                throw HTTPClientError.readFailed(errno)
-            }
             throw HTTPClientError.readFailed(errno)
         }
         responseData.append(chunk, count: n)

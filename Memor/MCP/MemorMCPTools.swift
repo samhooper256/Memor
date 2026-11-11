@@ -888,7 +888,7 @@ enum MemorMCPTools {
             priority: instancePriority,
             maxInterval: data.maxInterval,
             fields: fieldRows,
-            enabledQueryTypeIds: Array(data.enabledQueryTypeIDs).sorted(),
+            enabledQueryTypeIds: data.enabledQueryTypeIDs.sorted(),
             queries: queries,
             relations: relations,
             builtinQueries: builtinQueries
@@ -908,7 +908,7 @@ enum MemorMCPTools {
         var remaining = limit
         return try sections.map { section in
             let totalCount = section.instances.count
-            let taken = Array(section.instances.prefix(max(0, remaining)))
+            let taken = Array(section.instances.prefix(remaining))
             remaining -= taken.count
 
             // Map types have no text fields, so fetchFields returns [] for them
@@ -920,7 +920,7 @@ enum MemorMCPTools {
 
             let instances = try taken.map { instance -> InstanceSearchResultDTO in
                 var fields: [InstanceFieldValueDTO]? = nil
-                if includeFieldValues, !typeFields.isEmpty {
+                if !typeFields.isEmpty {
                     let data = try appDatabase.fetchInstanceEditorData(instanceID: instance.id)
                     fields = typeFields.map { field in
                         InstanceFieldValueDTO(
@@ -1434,7 +1434,7 @@ enum MemorMCPTools {
         hint: String,
         appDatabase: AppDatabase
     ) throws -> CreatedPointDTO {
-        guard (try? appDatabase.fetchPointMapInstance(instanceID: instanceID)) ?? nil != nil else {
+        guard (try? appDatabase.fetchPointMapInstance(instanceID: instanceID)) != nil else {
             throw MemorMCPToolError(message: "No PointMap instance with id \(instanceID).")
         }
         try validateCoordinates(latitude: latitude, longitude: longitude)
@@ -1836,10 +1836,7 @@ enum MemorMCPTools {
         guard let color = BoundaryColor(rawValue: colorRaw) else {
             throw MemorMCPToolError(message: "`color` must be one of: red, blue.")
         }
-        guard let boundary = try appDatabase.fetchAllBoundaryOptions()
-            .first(where: { $0.id == boundaryID })?.boundary else {
-            throw MemorMCPToolError(message: "No boundary with id \(boundaryID). Use list_boundary_sets and list_boundaries to discover boundaries.")
-        }
+        let boundary = try requireBoundary(boundaryID, appDatabase: appDatabase)
         try appDatabase.setBoundaryColor(boundaryID: boundaryID, color: color)
         postDatabaseChange()
         return BoundaryDTO(id: boundary.id, name: boundary.name, color: color.rawValue)
@@ -1871,7 +1868,7 @@ enum MemorMCPTools {
             try appDatabase.setCollectionDefaultPriority(collectionID: collection.id, priority: priority)
         }
         postDatabaseChange()
-        return CollectionDTO(collection, defaultPriority: priority ?? collection.defaultPriority)
+        return CollectionDTO(collection, defaultPriority: priority)
     }
 
     private static func setCollectionDefaultPriorityTool(
@@ -1933,7 +1930,7 @@ enum MemorMCPTools {
         var remaining = limit
         return sections.map { section in
             let totalCount = section.queries.count
-            let taken = Array(section.queries.prefix(max(0, remaining)))
+            let taken = Array(section.queries.prefix(remaining))
             remaining -= taken.count
             return QuerySearchSectionDTO(
                 typeID: section.typeID,
@@ -2100,7 +2097,7 @@ enum MemorMCPTools {
         queries and Person built-in relationship queries; map queries never match :new.
 
         Person built-in queries (Mother, Father, Parents, Adoptive Mother, Adoptive \
-        Father, Children, Children with {partner}, Full Siblings, Office: {office}, \
+        Father, Partners, Children, Children with {partner}, Full Siblings, Office: {office}, \
         All Offices) appear in query search alongside the Person type's user-defined \
         queries; their rows carry person_kind (+ partnership_id for children_with, \
         + office_id for office) and query_type_id 0.
@@ -2113,11 +2110,9 @@ enum MemorMCPTools {
 
     // MARK: - SRS maintenance tools
 
+    // Both callers pass a non-empty list (they branch on emptiness first).
     private static func parseQueryPairs(_ items: [[String: Value]], argumentLabel: String) throws -> [(instanceID: Int64, queryTypeID: Int64)] {
-        if items.isEmpty {
-            throw MemorMCPToolError(message: "`\(argumentLabel)` must contain at least one item.")
-        }
-        return try items.enumerated().map { index, item in
+        try items.enumerated().map { index, item in
             do {
                 return (
                     instanceID: try item.requireInt64("instance_id"),
@@ -3338,7 +3333,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "set_queries_enabled",
-                description: "Enable or disable queries. Each item is either {instance_id, query_type_id} (standard queries) or {instance_id, person_kind, partnership_id?, office_id?} for a Person's built-in queries (person_kind: mother/father/parents/adoptive_mother/adoptive_father/children/children_with/full_siblings/office/all_offices; partnership_id required exactly for children_with, office_id required exactly for office — discover ids via get_instance). Disabling deletes the query row — its SRS progress is permanently lost (for map instances, query_type_id is a point/attachment ID and both directions are disabled). Enabling creates the query as new; to enable map queries use update_pointmap_point or update_boundarymap_instance.",
+                description: "Enable or disable queries. Each item is either {instance_id, query_type_id} (standard queries) or {instance_id, person_kind, partnership_id?, office_id?} for a Person's built-in queries (person_kind: mother/father/parents/adoptive_mother/adoptive_father/partners/children/children_with/full_siblings/office/all_offices; partnership_id required exactly for children_with, office_id required exactly for office — discover ids via get_instance). Disabling deletes the query row — its SRS progress is permanently lost (for map instances, query_type_id is a point/attachment ID and both directions are disabled). Enabling creates the query as new; to enable map queries use update_pointmap_point or update_boundarymap_instance.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3582,7 +3577,7 @@ private struct TypeDetailDTO: Encodable {
     let css: String?
     let fields: [FieldDTO]
     let queryTypes: [QueryTypeDTO]
-    // Person only: the built-in relationship query kinds (enabled per instance).
+    // Person only: the built-in query kinds (enabled per instance).
     let builtinQueryKinds: [String]?
 }
 
@@ -3689,7 +3684,7 @@ private struct RenderedQueryDTO: Encodable {
     let typeName: String
     let queryTypeID: Int64
     let queryTypeName: String
-    // Standard (object-type) queries only.
+    // Standard and Person built-in queries.
     let questionHTML: String?
     let answerHTML: String?
     // Map queries only.
@@ -4193,14 +4188,7 @@ private extension [String: Value] {
     func optionalInt64Array(_ key: String) throws -> [Int64]? {
         guard let v = self[key] else { return nil }
         if v.isNull { return nil }
-        guard let array = v.arrayValue else {
-            throw MemorMCPToolError(message: "Argument `\(key)` must be an array.")
-        }
-        return try array.map { elem -> Int64 in
-            if let i = elem.intValue { return Int64(i) }
-            if let s = elem.stringValue, let i = Int64(s) { return i }
-            throw MemorMCPToolError(message: "Every element of `\(key)` must be an integer.")
-        }
+        return try requireInt64Array(key)
     }
 
     func requireInt64Array(_ key: String) throws -> [Int64] {
@@ -4302,18 +4290,13 @@ private extension [String: Value] {
     func optionalInt64(_ key: String) throws -> Int64? {
         guard let v = self[key] else { return nil }
         if v.isNull { return nil }
-        if let i = v.intValue { return Int64(i) }
-        if let s = v.stringValue, let i = Int64(s) { return i }
-        throw MemorMCPToolError(message: "Argument `\(key)` must be an integer.")
+        return try requireInt64(key)
     }
 
     func optionalDouble(_ key: String) throws -> Double? {
         guard let v = self[key] else { return nil }
         if v.isNull { return nil }
-        if let d = v.doubleValue { return d }
-        if let i = v.intValue { return Double(i) }
-        if let s = v.stringValue, let d = Double(s) { return d }
-        throw MemorMCPToolError(message: "Argument `\(key)` must be a number.")
+        return try requireDouble(key)
     }
 
     func requireBool(_ key: String) throws -> Bool {
