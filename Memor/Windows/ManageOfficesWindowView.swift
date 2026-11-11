@@ -38,8 +38,6 @@ struct ManageOfficesWindowView: View {
     @State private var newOfficeName = ""
     @State private var addErrorMessage: String?
     @State private var renameTarget: OfficeSummary?
-    @State private var renameText = ""
-    @State private var renameErrorMessage: String?
     @State private var deleteTarget: OfficeSummary?
     @State private var isDeleteConfirmationPresented = false
 
@@ -225,54 +223,18 @@ struct ManageOfficesWindowView: View {
         }
         .contextMenu {
             Button("Rename…") {
-                beginRename(office)
+                renameTarget = office
             }
         }
-        .popover(item: renamePopoverItem(for: office), arrowEdge: .bottom) { target in
-            renameOfficePopover(target)
+        .popover(item: scopedPopoverItem($renameTarget, to: office), arrowEdge: .bottom) { target in
+            RenamePopover(
+                title: "Rename Office",
+                placeholder: "Office Name",
+                initialName: target.name,
+                onCommit: { commitRename(target, to: $0) },
+                onCancel: { renameTarget = nil }
+            )
         }
-    }
-
-    /// Item-based presentation, but scoped to ONE row: the popover modifier is
-    /// attached to every row, so a shared `$renameTarget` would present the
-    /// popover from all of them at once. Each row sees the target only when
-    /// it is that row's office.
-    private func renamePopoverItem(for office: OfficeSummary) -> Binding<OfficeSummary?> {
-        Binding(
-            get: { renameTarget?.id == office.id ? renameTarget : nil },
-            set: { newValue in
-                if newValue == nil, renameTarget?.id == office.id {
-                    renameTarget = nil
-                }
-            }
-        )
-    }
-
-    private func renameOfficePopover(_ office: OfficeSummary) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Rename Office")
-                .font(.headline)
-
-            TextField("Office Name", text: $renameText)
-                .solidFocusField()
-                .frame(width: 240)
-                .onSubmit { commitRename() }
-
-            if let renameErrorMessage {
-                Text(renameErrorMessage)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            HStack {
-                Spacer()
-                Button("Cancel") { renameTarget = nil }
-                Button("Rename") { commitRename() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(12)
     }
 
     // MARK: Description
@@ -346,26 +308,22 @@ struct ManageOfficesWindowView: View {
         }
     }
 
-    private func beginRename(_ office: OfficeSummary) {
-        renameText = office.name
-        renameErrorMessage = nil
-        renameTarget = office
-    }
-
-    private func commitRename() {
-        guard let target = renameTarget else { return }
-        let trimmed = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    /// The rename popover's commit: nil once the office is renamed (the
+    /// popover closes), else the message it shows in place.
+    private func commitRename(_ office: OfficeSummary, to name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
         do {
-            try appDatabase.renameOffice(officeID: target.id, name: trimmed)
+            try appDatabase.renameOffice(officeID: office.id, name: trimmed)
             NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
             renameTarget = nil
             reload()
             errorMessage = nil
+            return nil
         } catch {
             // Blank/duplicate-name messages come from validatedOfficeName;
-            // keep the popover open so the user can correct the name.
-            renameErrorMessage = (error as? DatabaseError)?.message ?? "Failed to rename office."
+            // the popover stays open so the user can correct the name.
+            return (error as? DatabaseError)?.message ?? "Failed to rename office."
         }
     }
 
