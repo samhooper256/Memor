@@ -95,7 +95,7 @@ struct GraphPageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
-            FindShortcutKeyHandler(shortcutSettings: shortcutSettings) {
+            ShortcutActionsKeyHandler(shortcutSettings: shortcutSettings, action: .findInList) {
                 openFind()
             }
         }

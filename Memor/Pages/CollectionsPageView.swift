@@ -202,7 +202,7 @@ struct CollectionsPageView: View {
                     withAnimation { proxy.scrollTo(id, anchor: .center) }
                 }
                 .background {
-                    FindShortcutKeyHandler(shortcutSettings: shortcutSettings) {
+                    ShortcutActionsKeyHandler(shortcutSettings: shortcutSettings, action: .findInList) {
                         isSearchFocused = true
                     }
                 }
@@ -784,52 +784,26 @@ private struct CollectionDetailKeyCommandHandler: NSViewRepresentable {
         nsView.onEscape = onEscape
     }
 
-    final class KeyView: NSView {
+    final class KeyView: WindowEventMonitorView {
         var hasSelection = false
         var onDelete: (() -> Void)?
         var onEscape: (() -> Void)?
 
-        private var monitor: Any?
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
+            if flags.isEmpty && (event.keyCode == 51 || event.keyCode == 117)
+                && hasSelection && !isEditingText {
+                onDelete?()
+                return nil
             }
-        }
 
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window else { return event }
-                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-
-                if flags.isEmpty && (event.keyCode == 51 || event.keyCode == 117)
-                    && self.hasSelection && !self.isEditingText {
-                    self.onDelete?()
-                    return nil
-                }
-
-                if event.keyCode == 53 {
-                    self.onEscape?()
-                    return nil
-                }
-
-                return event
+            if event.keyCode == 53 {
+                onEscape?()
+                return nil
             }
-        }
 
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
+            return event
         }
 
         /// True when a text view (the description box, search field, or rename

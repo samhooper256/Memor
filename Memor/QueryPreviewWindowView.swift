@@ -383,7 +383,7 @@ private struct QueryPreviewKeyHandler: NSViewRepresentable {
         nsView.onArrowLinkShortcut = onArrowLinkShortcut
     }
 
-    final class KeyView: NSView {
+    final class KeyView: WindowEventMonitorView {
         var shortcutSettings: ShortcutSettings?
         var onBack: (() -> Void)?
         var onEdit: (() -> Void)?
@@ -391,69 +391,43 @@ private struct QueryPreviewKeyHandler: NSViewRepresentable {
         var onQuickGraph: (() -> Void)?
         var onArrowLinkShortcut: ((LinkShortcutKey) -> Bool)?
 
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                .subtracting([.numericPad, .function])
+            // ⌘← navigates back through link history.
+            if flags == .command, event.keyCode == 123 {
+                onBack?()
+                return nil
             }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window else { return event }
-                let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                    .subtracting([.numericPad, .function])
-                // ⌘← navigates back through link history.
-                if flags == .command, event.keyCode == 123 {
-                    self.onBack?()
-                    return nil
-                }
-                // Edit key (E) -> open the Edit Instance window.
-                if self.shortcutSettings?.binding(for: .studyEditInstance).matches(event) == true {
-                    self.onEdit?()
-                    return nil
-                }
-                // Play Audio key (A) -> restart and play the first <audio> on the page. This
-                // monitor has no isARepeat pass like Study's, so swallow auto-repeats inline —
-                // a held key would otherwise restart the track many times a second.
-                if self.shortcutSettings?.binding(for: .studyPlayAudio).matches(event) == true {
-                    if !event.isARepeat {
-                        self.onPlayAudio?()
-                    }
-                    return nil
-                }
-                // Quick Graph key (⌘G) -> the Quick Graph window on the previewed instance.
-                // Auto-repeats swallowed inline like Play Audio's: every request is a fresh
-                // id, so a held key would reload the graph many times a second.
-                if self.shortcutSettings?.binding(for: .studyQuickGraph).matches(event) == true {
-                    if !event.isARepeat {
-                        self.onQuickGraph?()
-                    }
-                    return nil
-                }
-                // Plain left/right arrow -> instance link shortcuts.
-                if flags.isEmpty, let key = LinkShortcutKey.fromKeyCode(event.keyCode),
-                   self.onArrowLinkShortcut?(key) == true {
-                    return nil
-                }
-                return event
+            // Edit key (E) -> open the Edit Instance window.
+            if shortcutSettings?.binding(for: .studyEditInstance).matches(event) == true {
+                onEdit?()
+                return nil
             }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
+            // Play Audio key (A) -> restart and play the first <audio> on the page. This
+            // monitor has no isARepeat pass like Study's, so swallow auto-repeats inline —
+            // a held key would otherwise restart the track many times a second.
+            if shortcutSettings?.binding(for: .studyPlayAudio).matches(event) == true {
+                if !event.isARepeat {
+                    onPlayAudio?()
+                }
+                return nil
             }
+            // Quick Graph key (⌘G) -> the Quick Graph window on the previewed instance.
+            // Auto-repeats swallowed inline like Play Audio's: every request is a fresh
+            // id, so a held key would reload the graph many times a second.
+            if shortcutSettings?.binding(for: .studyQuickGraph).matches(event) == true {
+                if !event.isARepeat {
+                    onQuickGraph?()
+                }
+                return nil
+            }
+            // Plain left/right arrow -> instance link shortcuts.
+            if flags.isEmpty, let key = LinkShortcutKey.fromKeyCode(event.keyCode),
+               onArrowLinkShortcut?(key) == true {
+                return nil
+            }
+            return event
         }
     }
 }

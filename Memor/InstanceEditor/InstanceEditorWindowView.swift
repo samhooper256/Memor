@@ -3811,48 +3811,19 @@ private struct EditorPreviewShortcutHandler: NSViewRepresentable {
         nsView.onPreviewTopQuery = onPreviewTopQuery
     }
 
-    final class KeyHandlingView: NSView {
+    final class KeyHandlingView: WindowEventMonitorView {
         var shortcutSettings: ShortcutSettings?
         var onPreviewTopQuery: (() -> Bool)?
 
-        private var monitor: Any?
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            guard let settings = shortcutSettings else { return event }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
+            if settings.binding(for: .editorPreviewTopQueryType).matches(event),
+               onPreviewTopQuery?() == true {
+                return nil
             }
-        }
 
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self,
-                      event.window === self.window,
-                      let settings = self.shortcutSettings else {
-                    return event
-                }
-
-                if settings.binding(for: .editorPreviewTopQueryType).matches(event),
-                   self.onPreviewTopQuery?() == true {
-                    return nil
-                }
-
-                return event
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
+            return event
         }
     }
 }
@@ -3895,7 +3866,7 @@ private struct QueryTypeHighlightKeyHandler: NSViewRepresentable {
         view.onDeactivate = onDeactivate
     }
 
-    final class KeyHandlingView: NSView {
+    final class KeyHandlingView: WindowEventMonitorView {
         var shortcutSettings: ShortcutSettings?
         var isEnabled = false
         var isActive = false
@@ -3905,82 +3876,57 @@ private struct QueryTypeHighlightKeyHandler: NSViewRepresentable {
         var onToggleChecked: (() -> Void)?
         var onDeactivate: (() -> Void)?
 
-        private var monitor: Any?
+        override class var monitoredEvents: NSEvent.EventTypeMask { [.keyDown, .leftMouseDown] }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            if event.type == .leftMouseDown {
+                if isActive {
+                    onDeactivate?()
+                }
+                return event
             }
-        }
 
-        deinit {
-            removeMonitor()
-        }
+            // A priority badge's popup owns ↑/↓/Return/Escape and the digits while it shows.
+            if PriorityPopupController.shared.isPresented { return event }
 
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
-                guard let self, event.window === self.window else { return event }
+            guard let settings = shortcutSettings else { return event }
 
-                if event.type == .leftMouseDown {
-                    if self.isActive {
-                        self.onDeactivate?()
-                    }
-                    return event
+            if isEnabled, settings.binding(for: .editorHighlightQueryTypes).matches(event) {
+                if !isActive {
+                    // Free the arrows/Return from any focused field.
+                    window?.makeFirstResponder(nil)
                 }
-
-                // A priority badge's popup owns ↑/↓/Return/Escape and the digits while it shows.
-                if PriorityPopupController.shared.isPresented { return event }
-
-                guard let settings = self.shortcutSettings else { return event }
-
-                if self.isEnabled, settings.binding(for: .editorHighlightQueryTypes).matches(event) {
-                    if !self.isActive {
-                        // Free the arrows/Return from any focused field.
-                        self.window?.makeFirstResponder(nil)
-                    }
-                    self.onToggleActivation?()
-                    return nil
-                }
-
-                guard self.isActive else { return event }
-
-                // A text editor took focus back (click or Tab) — let it keep
-                // its keys and drop the highlight.
-                if self.window?.firstResponder is NSTextView {
-                    self.onDeactivate?()
-                    return event
-                }
-
-                // Arrow (and keypad) keys carry the .function/.numericPad
-                // flags on every press — strip them so "no modifiers" means
-                // no ⌘/⌥/⌃/⇧ held.
-                let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                    .subtracting([.function, .numericPad])
-                switch event.keyCode {
-                case 126 where modifierFlags.isEmpty: // up arrow
-                    self.onMoveUp?()
-                    return nil
-                case 125 where modifierFlags.isEmpty: // down arrow
-                    self.onMoveDown?()
-                    return nil
-                case 36, 76: // return / keypad enter
-                    guard modifierFlags.isEmpty else { return event }
-                    self.onToggleChecked?()
-                    return nil
-                default:
-                    return event
-                }
+                onToggleActivation?()
+                return nil
             }
-        }
 
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
+            guard isActive else { return event }
+
+            // A text editor took focus back (click or Tab) — let it keep
+            // its keys and drop the highlight.
+            if window?.firstResponder is NSTextView {
+                onDeactivate?()
+                return event
+            }
+
+            // Arrow (and keypad) keys carry the .function/.numericPad
+            // flags on every press — strip them so "no modifiers" means
+            // no ⌘/⌥/⌃/⇧ held.
+            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+                .subtracting([.function, .numericPad])
+            switch event.keyCode {
+            case 126 where modifierFlags.isEmpty: // up arrow
+                onMoveUp?()
+                return nil
+            case 125 where modifierFlags.isEmpty: // down arrow
+                onMoveDown?()
+                return nil
+            case 36, 76: // return / keypad enter
+                guard modifierFlags.isEmpty else { return event }
+                onToggleChecked?()
+                return nil
+            default:
+                return event
             }
         }
     }
@@ -4002,56 +3948,27 @@ private struct PointMapShortcutKeyHandler: NSViewRepresentable {
         nsView.onAddQuery = onAddQuery
     }
 
-    final class KeyHandlingView: NSView {
+    final class KeyHandlingView: WindowEventMonitorView {
         var shortcutSettings: ShortcutSettings?
         var onAddQuery: (() -> Void)?
 
-        private var monitor: Any?
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            guard let settings = shortcutSettings else { return event }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
-            }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self,
-                      event.window === self.window,
-                      let settings = self.shortcutSettings else {
-                    return event
-                }
-
-                // A binding without ⌘/⌃ (the old default was a bare A) is
-                // ordinary typing while a text view has focus.
-                let binding = settings.binding(for: .editorPointMapAddQuery)
-                let isChord = !binding.swiftUIModifiers.isDisjoint(with: [.command, .control])
-                if !isChord, event.window?.firstResponder is NSText {
-                    return event
-                }
-
-                if binding.matches(event) {
-                    self.onAddQuery?()
-                    return nil
-                }
-
+            // A binding without ⌘/⌃ (the old default was a bare A) is
+            // ordinary typing while a text view has focus.
+            let binding = settings.binding(for: .editorPointMapAddQuery)
+            let isChord = !binding.swiftUIModifiers.isDisjoint(with: [.command, .control])
+            if !isChord, event.window?.firstResponder is NSText {
                 return event
             }
-        }
 
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
+            if binding.matches(event) {
+                onAddQuery?()
+                return nil
             }
+
+            return event
         }
     }
 }

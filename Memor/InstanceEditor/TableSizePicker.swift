@@ -267,41 +267,16 @@ private struct TableSizePickerReturnHandler: NSViewRepresentable {
         nsView.onReturn = onReturn
     }
 
-    final class KeyView: NSView {
+    final class KeyView: WindowEventMonitorView {
         var onReturn: (() -> Void)?
-        private var monitor: Any?
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76 else {
+                return event
             }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window else { return event }
-                let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                guard modifiers.isEmpty, event.keyCode == 36 || event.keyCode == 76 else {
-                    return event
-                }
-                self.onReturn?()
-                return nil
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
+            onReturn?()
+            return nil
         }
     }
 }

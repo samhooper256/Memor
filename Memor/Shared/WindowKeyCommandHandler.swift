@@ -54,7 +54,7 @@ struct WindowKeyCommandHandler: NSViewRepresentable {
         nsView.shortcutSettings = shortcutSettings
     }
 
-    final class KeyCommandHandlingView: NSView {
+    final class KeyCommandHandlingView: WindowEventMonitorView {
         var onEscape: (() -> Void)?
         var onCommandReturn: (() -> Void)?
         var onCommandS: (() -> Void)?
@@ -68,98 +68,34 @@ struct WindowKeyCommandHandler: NSViewRepresentable {
         var onOpenPriorityMenu: (() -> Void)?
         var shortcutSettings: ShortcutSettings?
 
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-
-            if window == nil {
-                removeMonitor()
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            if event.isEscapeKey {
+                onEscape?()
+            } else if isCommandReturn(event) {
+                onCommandReturn?()
+            } else if event.isCommandChord("s") {
+                onCommandS?()
+            } else if event.isCommandChord("b") {
+                onCommandB?()
+            } else if event.isCommandChord("i") {
+                onCommandI?()
+            } else if matchesInsertImage(event) {
+                onCommandO?()
+            } else if event.isCommandChord("j") {
+                onCommandJ?()
+            } else if event.isCommandChord("l") {
+                onCommandL?()
+            } else if event.isCommandChord("t") {
+                onCommandT?()
+            } else if onFocusCollectionSearch != nil, matches(.editorFocusCollectionSearch, event) {
+                onFocusCollectionSearch?()
+            } else if onOpenPriorityMenu != nil, matches(.editorOpenPriorityMenu, event) {
+                onOpenPriorityMenu?()
             } else {
-                installMonitorIfNeeded()
-            }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window else {
-                    return event
-                }
-
-                if self.isEscape(event) {
-                    self.onEscape?()
-                    return nil
-                }
-
-                if self.isCommandReturn(event) {
-                    self.onCommandReturn?()
-                    return nil
-                }
-
-                if self.isCommandS(event) {
-                    self.onCommandS?()
-                    return nil
-                }
-
-                if self.isCommandB(event) {
-                    self.onCommandB?()
-                    return nil
-                }
-
-                if self.isCommandI(event) {
-                    self.onCommandI?()
-                    return nil
-                }
-
-                if self.matchesInsertImage(event) {
-                    self.onCommandO?()
-                    return nil
-                }
-
-                if self.isCommandJ(event) {
-                    self.onCommandJ?()
-                    return nil
-                }
-
-                if self.isCommandL(event) {
-                    self.onCommandL?()
-                    return nil
-                }
-
-                if self.isCommandT(event) {
-                    self.onCommandT?()
-                    return nil
-                }
-
-                if self.onFocusCollectionSearch != nil, self.matchesFocusCollectionSearch(event) {
-                    self.onFocusCollectionSearch?()
-                    return nil
-                }
-
-                if self.onOpenPriorityMenu != nil, self.matchesOpenPriorityMenu(event) {
-                    self.onOpenPriorityMenu?()
-                    return nil
-                }
-
                 return event
             }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
-        }
-
-        private func isEscape(_ event: NSEvent) -> Bool {
-            event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}"
+            // The first matching key is consumed, even when its handler is nil.
+            return nil
         }
 
         private func isCommandReturn(_ event: NSEvent) -> Bool {
@@ -172,59 +108,15 @@ struct WindowKeyCommandHandler: NSViewRepresentable {
                 || event.charactersIgnoringModifiers == "\u{3}"
         }
 
-        private func isCommandB(_ event: NSEvent) -> Bool {
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "b"
-        }
-
-        private func isCommandS(_ event: NSEvent) -> Bool {
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "s"
-        }
-
-        private func isCommandI(_ event: NSEvent) -> Bool {
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "i"
-        }
-
         private func matchesInsertImage(_ event: NSEvent) -> Bool {
-            if let settings = shortcutSettings {
-                return settings.binding(for: .editorInsertImage).matches(event)
+            if shortcutSettings != nil {
+                return matches(.editorInsertImage, event)
             }
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "o"
+            return event.isCommandChord("o")
         }
 
-        private func isCommandJ(_ event: NSEvent) -> Bool {
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "j"
-        }
-
-        private func isCommandL(_ event: NSEvent) -> Bool {
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "l"
-        }
-
-        private func isCommandT(_ event: NSEvent) -> Bool {
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "t"
-        }
-
-        private func matchesFocusCollectionSearch(_ event: NSEvent) -> Bool {
-            guard let settings = shortcutSettings else { return false }
-            return settings.binding(for: .editorFocusCollectionSearch).matches(event)
-        }
-
-        private func matchesOpenPriorityMenu(_ event: NSEvent) -> Bool {
-            guard let settings = shortcutSettings else { return false }
-            return settings.binding(for: .editorOpenPriorityMenu).matches(event)
+        private func matches(_ action: ShortcutAction, _ event: NSEvent) -> Bool {
+            shortcutSettings?.binding(for: action).matches(event) == true
         }
     }
 }

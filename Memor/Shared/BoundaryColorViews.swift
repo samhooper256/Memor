@@ -94,42 +94,19 @@ struct RightClickCatcher: NSViewRepresentable {
         nsView.onRightClick = onRightClick
     }
 
-    final class CatcherView: NSView {
+    final class CatcherView: WindowEventMonitorView {
         var onRightClick: (() -> Void)?
-        private var monitor: Any?
+
+        override class var monitoredEvents: NSEvent.EventTypeMask { .rightMouseDown }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
-            }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
-                guard let self, event.window === self.window else { return event }
-                let locationInView = self.convert(event.locationInWindow, from: nil)
-                guard self.bounds.contains(locationInView) else { return event }
-                guard let onRightClick = self.onRightClick else { return event }
-                onRightClick()
-                return nil
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            let locationInView = convert(event.locationInWindow, from: nil)
+            guard bounds.contains(locationInView) else { return event }
+            guard let onRightClick else { return event }
+            onRightClick()
+            return nil
         }
     }
 }

@@ -992,90 +992,41 @@ private struct InstancesPageKeyCommandHandler: NSViewRepresentable {
         nsView.onCommandF = onCommandF
     }
 
-    final class KeyCommandHandlingView: NSView {
+    final class KeyCommandHandlingView: WindowEventMonitorView {
         var isEnabled = false
         var onCommandL: (() -> Void)?
         var onDelete: (() -> Void)?
         var onCommandT: (() -> Void)?
         var onCommandF: (() -> Void)?
 
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            // ⌘T opens the type picker regardless of instance selection.
+            if event.isCommandChord("t") {
+                onCommandT?()
+                return nil
             }
-        }
 
-        deinit {
-            removeMonitor()
-        }
+            // ⌘F focuses the search box regardless of instance selection.
+            if event.isCommandChord("f") {
+                onCommandF?()
+                return nil
+            }
 
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window else {
-                    return event
-                }
-
-                // ⌘T opens the type picker regardless of instance selection.
-                if self.isCommandT(event) {
-                    self.onCommandT?()
-                    return nil
-                }
-
-                // ⌘F focuses the search box regardless of instance selection.
-                if self.isCommandF(event) {
-                    self.onCommandF?()
-                    return nil
-                }
-
-                guard self.isEnabled else {
-                    return event
-                }
-
-                if self.isCommandL(event) {
-                    self.onCommandL?()
-                    return nil
-                }
-
-                if self.isDelete(event) {
-                    self.onDelete?()
-                    return nil
-                }
-
+            guard isEnabled else {
                 return event
             }
-        }
 
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
+            if event.isCommandChord("l") {
+                onCommandL?()
+                return nil
             }
-        }
 
-        private func isCommandL(_ event: NSEvent) -> Bool {
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "l"
-        }
+            if isDelete(event) {
+                onDelete?()
+                return nil
+            }
 
-        private func isCommandT(_ event: NSEvent) -> Bool {
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "t"
-        }
-
-        private func isCommandF(_ event: NSEvent) -> Bool {
-            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifierFlags == [.command] else { return false }
-            return event.charactersIgnoringModifiers?.lowercased() == "f"
+            return event
         }
 
         private func isDelete(_ event: NSEvent) -> Bool {

@@ -36,7 +36,9 @@ struct GraphSettingsWindowView: View {
         }
         .frame(minWidth: 760, idealWidth: 760, minHeight: 540, idealHeight: 640)
         .background {
-            GraphSettingsEscapeHandler { dismiss() }
+            // Escape closes the window — unless a search box's autocomplete
+            // popup is open, which closes instead.
+            WindowEscapeKeyHandler { dismiss() }
         }
         .alert(
             "Delete preset?",
@@ -453,54 +455,5 @@ private struct GraphColorSwatch: View {
             Circle().stroke(Color.black.opacity(0.25), lineWidth: 1)
         }
         .frame(width: diameter, height: diameter)
-    }
-}
-
-// MARK: - Escape
-
-/// Escape closes the window — unless a search box's autocomplete popup is
-/// open, in which case it closes that instead. A local monitor, because it
-/// sees the key before the field would (the Search window does the same).
-private struct GraphSettingsEscapeHandler: NSViewRepresentable {
-    let onEscape: () -> Void
-
-    func makeNSView(context: Context) -> MonitorView {
-        let view = MonitorView()
-        view.onEscape = onEscape
-        return view
-    }
-
-    func updateNSView(_ nsView: MonitorView, context: Context) {
-        nsView.onEscape = onEscape
-    }
-
-    final class MonitorView: NSView {
-        var onEscape: (() -> Void)?
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else if monitor == nil {
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    guard let self, event.window === self.window, event.keyCode == 53 else { return event }
-                    if SearchAutocompleteController.dismissActivePopup() { return nil }
-                    self.onEscape?()
-                    return nil
-                }
-            }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
-        }
     }
 }

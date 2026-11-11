@@ -389,7 +389,7 @@ struct SearchWindowView: View {
             onEscape: { dismiss() }
         ))
         .background {
-            FindShortcutKeyHandler(shortcutSettings: shortcutSettings) {
+            ShortcutActionsKeyHandler(shortcutSettings: shortcutSettings, action: .findInList) {
                 searchFocusCaret = .keep
                 searchFocusRequest = UUID()
             }
@@ -1248,7 +1248,7 @@ private struct SearchWindowKeyHandler: NSViewRepresentable {
     let onSelectMode: (SearchMode) -> Void
     let onEscape: () -> Void
 
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context: Context) -> MonitorView {
         let view = MonitorView()
         view.onBacktab = onBacktab
         view.onSelectMode = onSelectMode
@@ -1256,59 +1256,48 @@ private struct SearchWindowKeyHandler: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? MonitorView)?.onBacktab = onBacktab
-        (nsView as? MonitorView)?.onSelectMode = onSelectMode
-        (nsView as? MonitorView)?.onEscape = onEscape
+    func updateNSView(_ nsView: MonitorView, context: Context) {
+        nsView.onBacktab = onBacktab
+        nsView.onSelectMode = onSelectMode
+        nsView.onEscape = onEscape
     }
 
-    final class MonitorView: NSView {
+    final class MonitorView: WindowEventMonitorView {
         var onBacktab: (() -> Void)?
         var onSelectMode: ((SearchMode) -> Void)?
         var onEscape: (() -> Void)?
-        private var monitor: Any?
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if monitor == nil, window != nil {
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    guard let self, let window = self.window, event.window === window else { return event }
-                    // Tab keyCode 48 with Shift = Shift+Tab.
-                    if event.keyCode == 48, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift {
-                        self.onBacktab?()
-                        return nil
-                    }
-                    // ⌘1/⌘2/⌘3 by character, so the keypad and any layout's
-                    // digit row work (the keypad adds .numericPad).
-                    let modifiers = event.modifierFlags
-                        .intersection(.deviceIndependentFlagsMask)
-                        .subtracting([.numericPad, .capsLock])
-                    if modifiers == .command, !event.isARepeat {
-                        let mode: SearchMode? = switch event.charactersIgnoringModifiers {
-                        case "1": .instances
-                        case "2": .queries
-                        case "3": .pointsAndBoundaries
-                        default: nil
-                        }
-                        if let mode {
-                            self.onSelectMode?(mode)
-                            return nil
-                        }
-                    }
-                    if event.keyCode == 53 || event.charactersIgnoringModifiers == "\u{1b}" {
-                        // An open completion popup claims Escape (this monitor
-                        // runs before the field sees the key).
-                        if SearchAutocompleteController.dismissActivePopup() { return nil }
-                        self.onEscape?()
-                        return nil
-                    }
-                    return event
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            // Tab keyCode 48 with Shift = Shift+Tab.
+            if event.keyCode == 48, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .shift {
+                onBacktab?()
+                return nil
+            }
+            // ⌘1/⌘2/⌘3 by character, so the keypad and any layout's
+            // digit row work (the keypad adds .numericPad).
+            let modifiers = event.modifierFlags
+                .intersection(.deviceIndependentFlagsMask)
+                .subtracting([.numericPad, .capsLock])
+            if modifiers == .command, !event.isARepeat {
+                let mode: SearchMode? = switch event.charactersIgnoringModifiers {
+                case "1": .instances
+                case "2": .queries
+                case "3": .pointsAndBoundaries
+                default: nil
+                }
+                if let mode {
+                    onSelectMode?(mode)
+                    return nil
                 }
             }
-        }
-
-        deinit {
-            if let monitor { NSEvent.removeMonitor(monitor) }
+            if event.isEscapeKey {
+                // An open completion popup claims Escape (this monitor
+                // runs before the field sees the key).
+                if SearchAutocompleteController.dismissActivePopup() { return nil }
+                onEscape?()
+                return nil
+            }
+            return event
         }
     }
 }

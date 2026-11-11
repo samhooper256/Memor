@@ -227,7 +227,7 @@ struct ManageBoundariesWindowView: View {
         .frame(minWidth: 520, minHeight: 420)
         .navigationTitle("Manage Boundaries")
         .background {
-            FindShortcutKeyHandler(shortcutSettings: shortcutSettings) {
+            ShortcutActionsKeyHandler(shortcutSettings: shortcutSettings, action: .findInList) {
                 isSearchFocused = true
             }
         }

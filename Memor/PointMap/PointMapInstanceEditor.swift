@@ -399,47 +399,24 @@ struct MapRightClickContextMenu: NSViewRepresentable {
         nsView.makeMenuActions = makeMenuActions
     }
 
-    final class RightClickCatcherView: NSView {
+    final class RightClickCatcherView: WindowEventMonitorView {
         var makeMenuActions: ((CGPoint) -> [MapMenuAction])?
-        private var monitor: Any?
         private var pendingActions: [MapMenuAction] = []
+
+        override class var monitoredEvents: NSEvent.EventTypeMask { .rightMouseDown }
 
         override var isFlipped: Bool { true }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
-            }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
-                guard let self, event.window === self.window else { return event }
-                let locationInView = self.convert(event.locationInWindow, from: nil)
-                guard self.bounds.contains(locationInView) else { return event }
-                guard let maker = self.makeMenuActions else { return event }
-                let actions = maker(locationInView)
-                guard !actions.isEmpty else { return event }
-                self.presentContextMenu(at: event, actions: actions)
-                return nil
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            let locationInView = convert(event.locationInWindow, from: nil)
+            guard bounds.contains(locationInView) else { return event }
+            guard let maker = makeMenuActions else { return event }
+            let actions = maker(locationInView)
+            guard !actions.isEmpty else { return event }
+            presentContextMenu(at: event, actions: actions)
+            return nil
         }
 
         private func presentContextMenu(at event: NSEvent, actions: [MapMenuAction]) {
@@ -483,43 +460,21 @@ struct MapDoubleClickCatcher: NSViewRepresentable {
         nsView.onDoubleClick = onDoubleClick
     }
 
-    final class DoubleClickCatcherView: NSView {
+    final class DoubleClickCatcherView: WindowEventMonitorView {
         var onDoubleClick: ((CGPoint) -> Bool)?
-        private var monitor: Any?
+
+        override class var monitoredEvents: NSEvent.EventTypeMask { .leftMouseDown }
 
         override var isFlipped: Bool { true }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
-            }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-                guard let self, event.window === self.window, event.clickCount == 2 else { return event }
-                let locationInView = self.convert(event.locationInWindow, from: nil)
-                guard self.bounds.contains(locationInView) else { return event }
-                guard let handler = self.onDoubleClick else { return event }
-                return handler(locationInView) ? nil : event
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            guard event.clickCount == 2 else { return event }
+            let locationInView = convert(event.locationInWindow, from: nil)
+            guard bounds.contains(locationInView) else { return event }
+            guard let handler = onDoubleClick else { return event }
+            return handler(locationInView) ? nil : event
         }
     }
 }

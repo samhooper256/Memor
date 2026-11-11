@@ -76,49 +76,37 @@ struct AddInstanceTabKeyHandler: NSViewRepresentable {
     let onSelectTabIndex: (Int) -> Void
     let onCloseCurrentTab: () -> Void
 
-    func makeNSView(context: Context) -> NSView {
+    func makeNSView(context: Context) -> MonitorView {
         let view = MonitorView()
         view.onSelectTabIndex = onSelectTabIndex
         view.onCloseCurrentTab = onCloseCurrentTab
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        guard let monitorView = nsView as? MonitorView else { return }
-        monitorView.onSelectTabIndex = onSelectTabIndex
-        monitorView.onCloseCurrentTab = onCloseCurrentTab
+    func updateNSView(_ nsView: MonitorView, context: Context) {
+        nsView.onSelectTabIndex = onSelectTabIndex
+        nsView.onCloseCurrentTab = onCloseCurrentTab
     }
 
-    final class MonitorView: NSView {
+    final class MonitorView: WindowEventMonitorView {
         var onSelectTabIndex: ((Int) -> Void)?
         var onCloseCurrentTab: (() -> Void)?
-        private var monitor: Any?
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if monitor == nil, window != nil {
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                    guard let self, let window = self.window, event.window === window else { return event }
-                    let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-                    guard modifierFlags == [.command],
-                          let characters = event.charactersIgnoringModifiers else {
-                        return event
-                    }
-                    if characters.lowercased() == "w" {
-                        self.onCloseCurrentTab?()
-                        return nil
-                    }
-                    if let digit = Int(characters), (1...9).contains(digit) {
-                        self.onSelectTabIndex?(digit - 1)
-                        return nil
-                    }
-                    return event
-                }
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            let modifierFlags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard modifierFlags == [.command],
+                  let characters = event.charactersIgnoringModifiers else {
+                return event
             }
-        }
-
-        deinit {
-            if let monitor { NSEvent.removeMonitor(monitor) }
+            if characters.lowercased() == "w" {
+                onCloseCurrentTab?()
+                return nil
+            }
+            if let digit = Int(characters), (1...9).contains(digit) {
+                onSelectTabIndex?(digit - 1)
+                return nil
+            }
+            return event
         }
     }
 }

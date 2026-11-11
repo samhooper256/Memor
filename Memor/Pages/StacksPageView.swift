@@ -597,7 +597,9 @@ private struct StackDetailPageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
-            StackDetailKeyCommandHandler(onEscape: onBack)
+            // Escape → back to the list, from the focused search editor too
+            // (which `.onExitCommand` alone never hears from).
+            WindowEscapeKeyHandler(onEscape: onBack)
         }
         .onExitCommand(perform: onBack)
         .onChange(of: searchQuery) { _, newValue in
@@ -642,64 +644,3 @@ private struct StackDetailPageView: View {
         }
     }
 }
-
-/// Window-level Escape → back to the Stacks list (the Collections detail
-/// page's CollectionDetailKeyCommandHandler is the same pattern). A monitor,
-/// not `.onExitCommand` alone: the stack's search editor is an NSTextView,
-/// which takes Escape as `complete:` and never passes the cancel command up,
-/// so from the focused editor Escape did nothing. An open autocomplete popup
-/// closes first — the monitor sees the key before the field does (see
-/// SearchAutocompleteController.dismissActivePopup).
-private struct StackDetailKeyCommandHandler: NSViewRepresentable {
-    let onEscape: () -> Void
-
-    func makeNSView(context: Context) -> KeyView {
-        let view = KeyView()
-        view.onEscape = onEscape
-        return view
-    }
-
-    func updateNSView(_ nsView: KeyView, context: Context) {
-        nsView.onEscape = onEscape
-    }
-
-    final class KeyView: NSView {
-        var onEscape: (() -> Void)?
-
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
-            }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window, event.keyCode == 53 else { return event }
-                if SearchAutocompleteController.dismissActivePopup() {
-                    return nil
-                }
-                self.onEscape?()
-                return nil
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
-        }
-    }
-}
-
-

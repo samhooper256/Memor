@@ -131,7 +131,7 @@ struct ContentView: View {
             }
         }
         .background {
-            MainWindowQuerySearchShortcutHandler(shortcutSettings: shortcutSettings) {
+            ShortcutActionsKeyHandler(shortcutSettings: shortcutSettings, action: .openSearchQueries) {
                 if let activeStudyStack {
                     searchWindowState.requestOpen(searchText: activeStudyStack.search)
                 } else {
@@ -252,69 +252,6 @@ struct ContentView: View {
         )
         isActiveStudyQuickStudy = true
         activeStudyStack = synthetic
-    }
-}
-
-private struct MainWindowQuerySearchShortcutHandler: NSViewRepresentable {
-    let shortcutSettings: ShortcutSettings
-    let onTriggered: () -> Void
-
-    func makeNSView(context: Context) -> KeyHandlingView {
-        let view = KeyHandlingView()
-        view.shortcutSettings = shortcutSettings
-        view.onTriggered = onTriggered
-        return view
-    }
-
-    func updateNSView(_ nsView: KeyHandlingView, context: Context) {
-        nsView.shortcutSettings = shortcutSettings
-        nsView.onTriggered = onTriggered
-    }
-
-    final class KeyHandlingView: NSView {
-        var shortcutSettings: ShortcutSettings?
-        var onTriggered: (() -> Void)?
-
-        private var monitor: Any?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-
-            if window == nil {
-                removeMonitor()
-            } else {
-                installMonitorIfNeeded()
-            }
-        }
-
-        deinit {
-            removeMonitor()
-        }
-
-        private func installMonitorIfNeeded() {
-            guard monitor == nil else { return }
-
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, event.window === self.window else {
-                    return event
-                }
-
-                if let binding = self.shortcutSettings?.binding(for: .openSearchQueries),
-                   binding.matches(event) {
-                    self.onTriggered?()
-                    return nil
-                }
-
-                return event
-            }
-        }
-
-        private func removeMonitor() {
-            if let monitor {
-                NSEvent.removeMonitor(monitor)
-                self.monitor = nil
-            }
-        }
     }
 }
 

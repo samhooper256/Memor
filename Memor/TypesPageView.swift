@@ -226,7 +226,7 @@ struct TypesPageView: View {
             withAnimation { proxy.scrollTo(id, anchor: .center) }
         }
         .background {
-            FindShortcutKeyHandler(shortcutSettings: shortcutSettings) {
+            ShortcutActionsKeyHandler(shortcutSettings: shortcutSettings, action: .findInList) {
                 isSearchFocused = true
             }
         }
