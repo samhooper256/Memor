@@ -820,8 +820,7 @@ extension AppDatabase {
                         """,
                     arguments: [frontBackTypeID, "Front", 1, 1, frontBackTypeID, "Back", 2, 2]
                 )
-                let frontBackFieldIDs = (db.lastInsertedRowID - 1, db.lastInsertedRowID)
-                
+
                 try db.execute(
                     sql: """
                         INSERT INTO query_type (type_id, name, question_html, answer_html)
@@ -835,12 +834,15 @@ extension AppDatabase {
                     ]
                 )
                 
-                // Make table for the Front+Back type
+                // Make table for the Front+Back type. Columns are named by
+                // field_index (1 and 2 above), as everywhere — never by the
+                // field rows' ids, which the Person seed has already pushed
+                // past 2 by the time this runs.
                 try db.execute(sql: """
                     CREATE TABLE IF NOT EXISTS "type\(frontBackTypeID)" (
                         id INTEGER PRIMARY KEY,
-                        field\(frontBackFieldIDs.0) TEXT,
-                        field\(frontBackFieldIDs.1) TEXT,
+                        field1 TEXT,
+                        field2 TEXT,
                         FOREIGN KEY (id) REFERENCES instance_id_type_id(instance_id) ON DELETE CASCADE
                     ) STRICT
                     """)
