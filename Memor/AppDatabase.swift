@@ -14,19 +14,8 @@ struct AppDatabase {
         let typeName: String
         let fieldIndex: Int
         let fieldDisplayIndex: Int
-        var isPrimary: Bool = false
-
-        enum CodingKeys: String, CodingKey {
-            case typeID, typeName, fieldIndex, fieldDisplayIndex, isPrimary
-        }
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            typeID = try c.decode(Int64.self, forKey: .typeID)
-            typeName = try c.decode(String.self, forKey: .typeName)
-            fieldIndex = try c.decode(Int.self, forKey: .fieldIndex)
-            fieldDisplayIndex = try c.decode(Int.self, forKey: .fieldDisplayIndex)
-            isPrimary = (try? c.decodeIfPresent(Bool.self, forKey: .isPrimary)) ?? false
-        }
+        // Its one SELECT projects COALESCE(field.is_primary, 0).
+        let isPrimary: Bool
     }
 
     nonisolated struct InstanceSearchTypeInfo {
@@ -1299,55 +1288,40 @@ struct AppDatabase {
     }
 
     func fetchStickyFieldIDs(forTypeID typeID: Int64) throws -> Set<Int64> {
-        try dbQueue.read { db in
-            let ids = try Int64.fetchAll(
-                db,
-                sql: "SELECT field_id FROM sticky_field WHERE type_id = ?",
-                arguments: [typeID]
-            )
-            return Set(ids)
-        }
+        try fetchFlaggedFieldIDs(table: "sticky_field", typeID: typeID)
     }
 
     func setStickyField(typeID: Int64, fieldID: Int64, isSticky: Bool) throws {
-        try dbQueue.write { db in
-            if isSticky {
-                try db.execute(
-                    sql: """
-                        INSERT OR IGNORE INTO sticky_field (type_id, field_id)
-                        VALUES (?, ?)
-                        """,
-                    arguments: [typeID, fieldID]
-                )
-            } else {
-                try db.execute(
-                    sql: """
-                        DELETE FROM sticky_field
-                        WHERE type_id = ? AND field_id = ?
-                        """,
-                    arguments: [typeID, fieldID]
-                )
-            }
-        }
+        try setFieldFlag(table: "sticky_field", typeID: typeID, fieldID: fieldID, isOn: isSticky)
     }
 
     func fetchCollapsedFieldIDs(forTypeID typeID: Int64) throws -> Set<Int64> {
+        try fetchFlaggedFieldIDs(table: "collapsed_field", typeID: typeID)
+    }
+
+    func setCollapsedField(typeID: Int64, fieldID: Int64, isCollapsed: Bool) throws {
+        try setFieldFlag(table: "collapsed_field", typeID: typeID, fieldID: fieldID, isOn: isCollapsed)
+    }
+
+    /// A per-field flag stored as row existence in a (type_id, field_id)
+    /// table — `sticky_field` or `collapsed_field`.
+    private func fetchFlaggedFieldIDs(table: String, typeID: Int64) throws -> Set<Int64> {
         try dbQueue.read { db in
             let ids = try Int64.fetchAll(
                 db,
-                sql: "SELECT field_id FROM collapsed_field WHERE type_id = ?",
+                sql: "SELECT field_id FROM \(table) WHERE type_id = ?",
                 arguments: [typeID]
             )
             return Set(ids)
         }
     }
 
-    func setCollapsedField(typeID: Int64, fieldID: Int64, isCollapsed: Bool) throws {
+    private func setFieldFlag(table: String, typeID: Int64, fieldID: Int64, isOn: Bool) throws {
         try dbQueue.write { db in
-            if isCollapsed {
+            if isOn {
                 try db.execute(
                     sql: """
-                        INSERT OR IGNORE INTO collapsed_field (type_id, field_id)
+                        INSERT OR IGNORE INTO \(table) (type_id, field_id)
                         VALUES (?, ?)
                         """,
                     arguments: [typeID, fieldID]
@@ -1355,7 +1329,7 @@ struct AppDatabase {
             } else {
                 try db.execute(
                     sql: """
-                        DELETE FROM collapsed_field
+                        DELETE FROM \(table)
                         WHERE type_id = ? AND field_id = ?
                         """,
                     arguments: [typeID, fieldID]
@@ -1399,15 +1373,8 @@ struct AppDatabase {
         availableQueryTypeIDs: [Int64]
     ) throws -> Set<Int64> {
         let saved = try fetchTypeQueryDefaults(forTypeID: typeID)
-        var result = Set<Int64>()
-        for queryTypeID in availableQueryTypeIDs {
-            if let savedEnabled = saved[queryTypeID] {
-                if savedEnabled { result.insert(queryTypeID) }
-            } else {
-                result.insert(queryTypeID)
-            }
-        }
-        return result
+        // A query type with no saved default is enabled.
+        return Set(availableQueryTypeIDs.filter { saved[$0] ?? true })
     }
 
     func deleteInstance(instanceID: Int64) throws {
@@ -3084,22 +3051,29 @@ struct AppDatabase {
         }
     }
 
+    /// A new type's name, trimmed — or the error for a blank name, one that
+    /// starts with a digit, or one already taken.
+    private static func validatedNewTypeName(_ name: String, db: Database) throws -> String {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw DatabaseError(message: "Type name cannot be empty.")
+        }
+        if nameStartsWithDigit(trimmedName) {
+            throw DatabaseError(message: "A type name cannot start with a digit.")
+        }
+        if try String.fetchOne(
+            db,
+            sql: "SELECT name FROM \"type\" WHERE name = ?",
+            arguments: [trimmedName]
+        ) != nil {
+            throw DatabaseError(message: "A type named \"\(trimmedName)\" already exists.")
+        }
+        return trimmedName
+    }
+
     func createType(name: String) throws -> FlashcardType {
         try dbQueue.write { db in
-            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedName.isEmpty else {
-                throw DatabaseError(message: "Type name cannot be empty.")
-            }
-            if Self.nameStartsWithDigit(trimmedName) {
-                throw DatabaseError(message: "A type name cannot start with a digit.")
-            }
-            if try String.fetchOne(
-                db,
-                sql: "SELECT name FROM \"type\" WHERE name = ?",
-                arguments: [trimmedName]
-            ) != nil {
-                throw DatabaseError(message: "A type named \"\(trimmedName)\" already exists.")
-            }
+            let trimmedName = try Self.validatedNewTypeName(name, db: db)
 
             try db.execute(
                 sql: """
@@ -3139,20 +3113,7 @@ struct AppDatabase {
     /// copied. Only the name differs, validated like createType.
     func duplicateType(sourceTypeID: Int64, name: String) throws -> FlashcardType {
         try dbQueue.write { db in
-            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedName.isEmpty else {
-                throw DatabaseError(message: "Type name cannot be empty.")
-            }
-            if Self.nameStartsWithDigit(trimmedName) {
-                throw DatabaseError(message: "A type name cannot start with a digit.")
-            }
-            if try String.fetchOne(
-                db,
-                sql: "SELECT name FROM \"type\" WHERE name = ?",
-                arguments: [trimmedName]
-            ) != nil {
-                throw DatabaseError(message: "A type named \"\(trimmedName)\" already exists.")
-            }
+            let trimmedName = try Self.validatedNewTypeName(name, db: db)
             guard let source = try Row.fetchOne(
                 db,
                 sql: """
@@ -3320,7 +3281,7 @@ struct AppDatabase {
         }
     }
 
-    /// Creates a new (non-link) query type that copies the source query type's
+    /// Creates a new query type that copies the source query type's
     /// question/answer HTML verbatim, under the same type.
     func duplicateQueryType(sourceQueryTypeID: Int64, name: String) throws -> QueryType {
         try dbQueue.write { db in
@@ -4204,18 +4165,7 @@ struct AppDatabase {
     // Resets just one direction's SRS state for a single point (used by the point
     // edit popup's per-query reset buttons).
     func resetPointMapPointDueDate(pointID: Int64, isReverse: Bool) throws {
-        try dbQueue.write { db in
-            try db.execute(
-                sql: """
-                    UPDATE pointmap_query
-                    SET query_state = 0,
-                        last_answered_timestamp = NULL,
-                        interval = 0
-                    WHERE point_id = ? AND is_reverse = ?
-                    """,
-                arguments: [pointID, isReverse ? 1 : 0]
-            )
-        }
+        try resetPointMapPointDueDates(pointIDs: [pointID], isReverse: isReverse)
     }
 
     // MARK: - BoundaryMap
@@ -4652,7 +4602,7 @@ struct AppDatabase {
         return a.id < b.id
     }
 
-    // Persists a new display order for a type's text fields. `orderedFieldIDs`
+    // Persists a new display order for a type's fields. `orderedFieldIDs`
     // must list every field of the type in the desired top-to-bottom order;
     // field_display_index is renumbered 1...N to match.
     func setFieldDisplayOrder(typeID: Int64, orderedFieldIDs: [Int64]) throws {
@@ -4806,36 +4756,29 @@ struct AppDatabase {
     }
 
     func fetchGlobalQueryHTML() throws -> String {
-        if let cachedValue = globalQueryHTMLCache.get() {
-            return cachedValue
-        }
-
-        let globalQueryHTML = try dbQueue.read { db in
-            guard let value = try String.fetchOne(
-                db,
-                sql: """
-                    SELECT value
-                    FROM globals
-                    WHERE name = ?
-                    """,
-                arguments: ["global_query_html"]
-            ) else {
-                throw DatabaseError(message: "Missing globals row for global_query_html.")
-            }
-
-            return value
-        }
-
-        globalQueryHTMLCache.set(globalQueryHTML)
-        return globalQueryHTML
+        try fetchCachedGlobal(named: "global_query_html", cache: globalQueryHTMLCache)
     }
 
     func fetchGlobalQueryCSS() throws -> String {
-        if let cachedValue = globalQueryCSSCache.get() {
+        try fetchCachedGlobal(named: "global_query_css", cache: globalQueryCSSCache)
+    }
+
+    func updateGlobalQueryHTML(_ globalQueryHTML: String) throws {
+        try updateCachedGlobal(named: "global_query_html", to: globalQueryHTML, cache: globalQueryHTMLCache)
+    }
+
+    func updateGlobalQueryCSS(_ globalQueryCSS: String) throws {
+        try updateCachedGlobal(named: "global_query_css", to: globalQueryCSS, cache: globalQueryCSSCache)
+    }
+
+    /// The global wrapper HTML / CSS: a `globals` row read once and then
+    /// served from `cache`.
+    private func fetchCachedGlobal(named name: String, cache: GlobalQueryHTMLCache) throws -> String {
+        if let cachedValue = cache.get() {
             return cachedValue
         }
 
-        let globalQueryCSS = try dbQueue.read { db in
+        let value = try dbQueue.read { db in
             guard let value = try String.fetchOne(
                 db,
                 sql: """
@@ -4843,19 +4786,19 @@ struct AppDatabase {
                     FROM globals
                     WHERE name = ?
                     """,
-                arguments: ["global_query_css"]
+                arguments: [name]
             ) else {
-                throw DatabaseError(message: "Missing globals row for global_query_css.")
+                throw DatabaseError(message: "Missing globals row for \(name).")
             }
 
             return value
         }
 
-        globalQueryCSSCache.set(globalQueryCSS)
-        return globalQueryCSS
+        cache.set(value)
+        return value
     }
 
-    func updateGlobalQueryHTML(_ globalQueryHTML: String) throws {
+    private func updateCachedGlobal(named name: String, to value: String, cache: GlobalQueryHTMLCache) throws {
         try dbQueue.write { db in
             try db.execute(
                 sql: """
@@ -4863,26 +4806,11 @@ struct AppDatabase {
                     SET value = ?
                     WHERE name = ?
                     """,
-                arguments: [globalQueryHTML, "global_query_html"]
+                arguments: [value, name]
             )
         }
 
-        globalQueryHTMLCache.set(globalQueryHTML)
-    }
-
-    func updateGlobalQueryCSS(_ globalQueryCSS: String) throws {
-        try dbQueue.write { db in
-            try db.execute(
-                sql: """
-                    UPDATE globals
-                    SET value = ?
-                    WHERE name = ?
-                    """,
-                arguments: [globalQueryCSS, "global_query_css"]
-            )
-        }
-
-        globalQueryCSSCache.set(globalQueryCSS)
+        cache.set(value)
     }
 
     nonisolated func fetchInstanceSearchTypeInfos(db: Database) throws -> [InstanceSearchTypeInfo] {
@@ -5002,11 +4930,9 @@ struct AppDatabase {
     private func parseInstanceLinks(from html: String) -> [Int64] {
         let nsString = html as NSString
         let range = NSRange(location: 0, length: nsString.length)
+        // instanceLinkRegex has exactly one, mandatory, capture group.
         return Self.instanceLinkRegex.matches(in: html, range: range).compactMap { match in
-            guard match.numberOfRanges > 1 else { return nil }
-            let captureRange = match.range(at: 1)
-            guard captureRange.location != NSNotFound else { return nil }
-            return Int64(nsString.substring(with: captureRange))
+            Int64(nsString.substring(with: match.range(at: 1)))
         }
     }
 
@@ -5381,7 +5307,7 @@ struct AppDatabase {
                 StatementArguments()
             )
         case .new:
-            // :new is standard-query-only; exclude all map rows.
+            // :new never matches map queries.
             return ("0", StatementArguments())
         case .office:
             // Office holdings are Person-only; no map row can match.
@@ -5593,9 +5519,6 @@ struct AppDatabase {
                 sql: """
                     SELECT id, instance_id, name, hint, latitude, longitude
                     FROM pointmap_point
-                    WHERE instance_id IN (
-                        SELECT DISTINCT instance_id FROM pointmap_point
-                    )
                     ORDER BY instance_id, id
                     """
             )
@@ -5717,10 +5640,9 @@ struct AppDatabase {
         db: Database,
         expression: SearchExpression?
     ) throws -> [InstanceSearchResult] {
-        // Instance-level search uses no boundary join, so include the boundary
-        // table only via EXISTS in the literal predicate via the attachment+
-        // boundary chain. Instead, search by title only (boundary names searched
-        // via the query-search path).
+        // Instance-level search has no boundary join, so a literal matches the
+        // instance title only; boundary names are matched by the Queries and
+        // Points & Boundaries searches.
         let searchConditions = makeBoundaryMapSearchConditions(
             expression: expression,
             instanceAlias: "bi",
@@ -6100,10 +6022,6 @@ struct AppDatabase {
             let caseSensitive: Bool
             var index = 0
 
-            mutating func parseExpression() throws -> SearchExpression? {
-                try parseOrExpression()
-            }
-
             mutating func parseOrExpression() throws -> SearchExpression? {
                 guard var expression = try parseAndExpression() else { return nil }
 
@@ -6207,9 +6125,7 @@ struct AppDatabase {
                         throw DatabaseError(message: "The id: component cannot be used when searching points and boundaries.")
                     }
                     let idString = String(token.dropFirst("id:".count))
-                    guard !idString.isEmpty else {
-                        throw DatabaseError(message: "The id: component requires an integer ID.")
-                    }
+                    // (An empty argument fails the conversion too.)
                     guard let id = Int64(idString) else {
                         throw DatabaseError(message: "The id: component requires an integer ID.")
                     }
@@ -6303,7 +6219,7 @@ struct AppDatabase {
         }
 
         var parser = Parser(tokens: tokens, allowsNoQueries: allowsNoQueries, allowsNew: allowsNew, allowsTypeCollectionId: allowsTypeCollectionId, caseSensitive: caseSensitive)
-        let expression = try parser.parseExpression()
+        let expression = try parser.parseOrExpression()
         guard parser.index == tokens.count else {
             throw DatabaseError(message: "Search query has an unmatched parenthesis.")
         }
