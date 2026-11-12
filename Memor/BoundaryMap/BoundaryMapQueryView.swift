@@ -8,7 +8,7 @@
 //  color (red by default, per-boundary blue). In a reverse query
 //  the boundary's name is the prompt and the user clicks the matching boundary
 //  — hovered boundaries tint translucent purple with a pointer cursor until
-//  the answer is revealed. After a forward query's answer is revealed,
+//  the answer is revealed. Once the answer is revealed, in either direction,
 //  hovering any boundary shows its name in a tooltip below the cursor.
 //
 
@@ -25,7 +25,7 @@ struct BoundaryMapQueryView: View {
 
     // Reverse queries: which boundary the user clicked (their guess), if any.
     @State private var clickedBoundaryID: Int64?
-    // Revealed forward queries: the boundary under the cursor, for its name tooltip.
+    // Revealed queries: the boundary under the cursor, for its name tooltip.
     @State private var hoverInfo: HoverInfo?
 
     struct HoverInfo: Equatable {
@@ -49,9 +49,10 @@ struct BoundaryMapQueryView: View {
 
     private var reverseInteractive: Bool { payload.isReverse && !revealName }
 
-    // Boundary names on hover: forward queries, once the answer is revealed
-    // (before that they would give the answer away).
-    private var showsHoverNames: Bool { !payload.isReverse && revealName }
+    // Boundary names on hover: either direction, once the answer is revealed
+    // (before that they would give the answer away — on a reverse query,
+    // hovering would simply read out which boundary is the named one).
+    private var showsHoverNames: Bool { revealName }
 
     // After a reverse query is revealed, color the prompt by whether the user
     // clicked the correct boundary: green if correct, red if wrong. Neutral if
@@ -375,6 +376,8 @@ private struct BoundaryMapMKMapView: NSViewRepresentable {
 // MKMapView subclass that, only during a reverse question, reports which
 // boundary the mouse is over (for hover tinting + pointer cursor) and treats a
 // click on a boundary as the answer selection. Clicks on empty map still pan.
+// Once an answer is revealed it instead reports the boundary under the cursor
+// for the name tooltip.
 // Inherits DeferredRegionMKMapView's zero-size-mount camera repair (the region
 // is set in makeNSView before the first layout pass, like the PointMap maps).
 private final class BoundaryMapInteractiveMapView: DeferredRegionMKMapView {
@@ -404,8 +407,8 @@ private final class BoundaryMapInteractiveMapView: DeferredRegionMKMapView {
         return coordinator.boundaryID(at: coordinate)
     }
 
-    // Revealed forward queries: report the boundary under the cursor (any
-    // visible one, with or without queries) for the name tooltip.
+    // Revealed queries, forward or reverse: report the boundary under the
+    // cursor (any visible one, with or without queries) for the name tooltip.
     private func reportHoverName(at locationInWindow: NSPoint) {
         guard let coordinator, coordinator.showsHoverNames else { return }
         let point = convert(locationInWindow, from: nil)
