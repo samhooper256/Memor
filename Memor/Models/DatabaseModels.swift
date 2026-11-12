@@ -334,6 +334,22 @@ struct QueryTarget: Hashable {
     var personOfficeID: Int64? = nil
 }
 
+/// One row of Study mode's Shift list of query types: a query the shown
+/// instance could have — a user query type, a Person built-in, or (on a
+/// PointMap query) one direction of the shown point — and whether it is
+/// enabled.
+struct QueryTypeToggle: Identifiable, Hashable {
+    let target: QueryTarget
+    let name: String
+    var isEnabled: Bool
+    /// The name is built from the instance's own relationships — a partner
+    /// ("Children with Alice") or a held office — so showing it before the
+    /// answer could give another query's answer away.
+    var nameRevealsRelations = false
+
+    var id: QueryTarget { target }
+}
+
 struct TypeInstancesPageData {
     let displayFieldName: String
     let queryTypes: [QueryType]
@@ -544,6 +560,29 @@ struct StudyQuery: Identifiable, Hashable {
     /// `instanceID` is the placeholder 0 — real row ids start at 1).
     var persistedInstanceID: Int64? {
         instanceID == 0 ? nil : instanceID
+    }
+
+    /// This query as the enable/disable/reset APIs address it. (For a map
+    /// query `queryTypeID` already is the point/attachment id.)
+    var queryTarget: QueryTarget {
+        if let personQueryKind {
+            return QueryTarget(
+                instanceID: instanceID,
+                queryTypeID: 0,
+                isReverse: false,
+                kind: .person,
+                personKind: personQueryKind,
+                personPartnershipID: personPartnershipID,
+                personOfficeID: personOfficeID
+            )
+        }
+        let targetKind: QueryTargetKind
+        switch kind {
+        case .standard: targetKind = .standard
+        case .pointMap: targetKind = .point
+        case .boundaryMap: targetKind = .boundary
+        }
+        return QueryTarget(instanceID: instanceID, queryTypeID: queryTypeID, isReverse: isReverse, kind: targetKind)
     }
 
     func withFieldValues(_ newFieldValuesByName: [String: String]) -> StudyQuery {

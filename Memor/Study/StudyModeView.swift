@@ -52,10 +52,17 @@ struct StudyModeView: View {
     @State private var blueQueries: [StudyQuery] = []
     @State private var redQueries: [StudyQuery] = []
     @State private var greenQueries: [StudyQuery] = []
-    @State private var showCollectionOverlay = false
+    /// Shift mode (sticky; each Shift press flips it): the current
+    /// instance's collections on the left and its query types, with their
+    /// enablement checkboxes, on the right. Not on BoundaryMap queries, where
+    /// Shift is the boundary finder instead.
+    @State private var showShiftOverlay = false
     @State private var showBoundaryFinder = false
     @State private var overlayCollectionNames: [String] = []
     @State private var allCollectionNames: [String] = []
+    /// The Shift overlay's right-hand list: every query the current instance
+    /// could have and whether it is enabled (see reloadShiftOverlayData).
+    @State private var queryTypeToggles: [QueryTypeToggle] = []
     /// Consecutive non-Again answers this session (Hard/Good/Easy +1, Again
     /// resets to 0). Session-only by virtue of being view state — a fresh
     /// Study mode always starts at 0. Shown at the trailing edge of the
@@ -202,10 +209,11 @@ struct StudyModeView: View {
                         queryContent(for: currentQuery)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .trailing) {
-                        if currentQuery.kind != .boundaryMap && showCollectionOverlay && !(isAnswerRevealed ? allCollectionNames : overlayCollectionNames).isEmpty {
+                    .overlay(alignment: .leading) {
+                        let collectionNames = isAnswerRevealed ? allCollectionNames : overlayCollectionNames
+                        if showsShiftOverlay(for: currentQuery) && !collectionNames.isEmpty {
                             VStack(alignment: .leading, spacing: 6) {
-                                ForEach(isAnswerRevealed ? allCollectionNames : overlayCollectionNames, id: \.self) { name in
+                                ForEach(collectionNames, id: \.self) { name in
                                     Text(name)
                                         .font(.callout)
                                         .padding(.horizontal, 10)
@@ -214,6 +222,17 @@ struct StudyModeView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 8))
                                 }
                             }
+                            .padding(.leading, 16)
+                        }
+                    }
+                    .overlay(alignment: .trailing) {
+                        let toggles = shownQueryTypeToggles(for: currentQuery)
+                        if showsShiftOverlay(for: currentQuery) && !toggles.isEmpty {
+                            StudyQueryTypeToggleList(
+                                toggles: toggles,
+                                currentTarget: currentQuery.queryTarget,
+                                onToggle: toggleQueryType
+                            )
                             .padding(.trailing, 16)
                         }
                     }
@@ -249,7 +268,7 @@ struct StudyModeView: View {
                             guard currentQuery?.isReverse != true || isAnswerRevealed else { return }
                             showBoundaryFinder.toggle()
                         } else {
-                            showCollectionOverlay.toggle()
+                            showShiftOverlay.toggle()
                         }
                     },
                     onEditInstance: {
@@ -378,8 +397,6 @@ struct StudyModeView: View {
         }
         .onExitCommand(perform: onExit)
         .onChange(of: currentQuery) { _, newQuery in
-            overlayCollectionNames = []
-            allCollectionNames = []
             // studyModeState is an EnvironmentObject and onChange runs inside
             // the view-update transaction: writing its @Published here is the
             // "Publishing changes from within view updates is not allowed"
@@ -394,9 +411,7 @@ struct StudyModeView: View {
             Task { @MainActor in
                 studyModeState.currentTypeID = newTypeID
             }
-            guard let instanceID = newQuery?.instanceID else { return }
-            overlayCollectionNames = (try? appDatabase.fetchVisibleBeforeAnswerCollectionNames(instanceID: instanceID)) ?? []
-            allCollectionNames = (try? appDatabase.fetchAllCollectionNames(instanceID: instanceID)) ?? []
+            reloadShiftOverlayData(for: newQuery)
         }
         .onChange(of: editInstanceWindowState.latestSaveNonce) { _, _ in
             scheduleLiveRefresh()
@@ -569,6 +584,63 @@ struct StudyModeView: View {
         guard currentQuery != nil, !isAnswerRevealed, !isCompleted else { return }
         isAnswerRevealed = true
         pendingUndo = .revealAnswer
+    }
+
+    // MARK: - Shift overlay
+
+    private func showsShiftOverlay(for query: StudyQuery) -> Bool {
+        showShiftOverlay && query.kind != .boundaryMap
+    }
+
+    /// The query type rows to show for the current query. Before the reveal
+    /// a row named after one of the instance's own relationships (a partner,
+    /// a held office) stays hidden — its name could give an answer away, the
+    /// reason a collection must be marked visible-before-answer to show then
+    /// — except the current query's own row, which the header already names.
+    private func shownQueryTypeToggles(for query: StudyQuery) -> [QueryTypeToggle] {
+        guard !isAnswerRevealed else { return queryTypeToggles }
+        let currentTarget = query.queryTarget
+        return queryTypeToggles.filter { !$0.nameRevealsRelations || $0.target == currentTarget }
+    }
+
+    /// The overlay's two lists for `query`'s instance, read fresh from the
+    /// database: its collections and its query types with their enablement.
+    /// Runs on every change of the current query and after every live
+    /// refresh, so a toggle here, a save in the instance editor and an MCP
+    /// write all show.
+    private func reloadShiftOverlayData(for query: StudyQuery?) {
+        guard let query else {
+            overlayCollectionNames = []
+            allCollectionNames = []
+            queryTypeToggles = []
+            return
+        }
+        overlayCollectionNames = (try? appDatabase.fetchVisibleBeforeAnswerCollectionNames(instanceID: query.instanceID)) ?? []
+        allCollectionNames = (try? appDatabase.fetchAllCollectionNames(instanceID: query.instanceID)) ?? []
+        queryTypeToggles = (try? appDatabase.fetchQueryTypeToggles(for: query)) ?? []
+    }
+
+    /// A row of the query type list was clicked (its checkbox or its name):
+    /// flip that query's enablement in the database — disabling deletes the
+    /// query and its progress, as unchecking it in the instance editor does
+    /// — then rebuild the session from the database at once. The refresh
+    /// drops a disabled query from the pools, replacing it with a newly
+    /// selected one when it is the query on screen; brings an enabled one in
+    /// when the stack matches it; and reloads the list. Like every live
+    /// refresh it drops the pending undo.
+    private func toggleQueryType(_ toggle: QueryTypeToggle) {
+        let isEnabled = !toggle.isEnabled
+        do {
+            try appDatabase.setQueryEnabled(isEnabled, target: toggle.target)
+            // The checkbox answers the click now; the refresh confirms it.
+            if let index = queryTypeToggles.firstIndex(where: { $0.id == toggle.id }) {
+                queryTypeToggles[index].isEnabled = isEnabled
+            }
+            NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
+        } catch {
+            // Nothing was written; the refresh redraws the list as stored.
+        }
+        Task { await refreshStudySessionLive() }
     }
 
     /// Edit Type (⌘⇧T / Instances menu): exits Study mode and opens the Type
@@ -775,6 +847,9 @@ struct StudyModeView: View {
         } catch {
             // Silent — keep showing the previous state rather than wiping the session.
         }
+        // Whatever changed may have touched the current instance's collections
+        // or query enablement; an unchanged current query fires no onChange.
+        reloadShiftOverlayData(for: currentQuery)
     }
 
     @MainActor
@@ -1080,6 +1155,58 @@ private struct StudyQueryHeaderBar: View {
         .padding(.horizontal, 24)
         .padding(.vertical, 6)
         .background(.bar)
+    }
+}
+
+/// The Shift overlay's right-hand list: one chip per query type of the
+/// current instance, its checkbox right of the name. The whole chip is the
+/// click target, so clicking the name toggles too. The current query's own
+/// row is set in semibold — unchecking that one replaces the query on screen.
+private struct StudyQueryTypeToggleList: View {
+    let toggles: [QueryTypeToggle]
+    let currentTarget: QueryTarget
+    let onToggle: (QueryTypeToggle) -> Void
+
+    var body: some View {
+        // Centered at its natural height while that fits; a list taller than
+        // the study view (a Person with many partners and offices) scrolls
+        // instead of running off both ends.
+        ViewThatFits(in: .vertical) {
+            rows
+            ScrollView {
+                rows.padding(.vertical, 8)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    private var rows: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            ForEach(toggles) { toggle in
+                Button {
+                    onToggle(toggle)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(toggle.name)
+                            .fontWeight(toggle.target == currentTarget ? .semibold : .regular)
+                        Image(systemName: toggle.isEnabled ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(toggle.isEnabled ? Color.accentColor : Color.secondary)
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(.thinMaterial)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .contentShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .help(toggle.isEnabled
+                    ? "Disable this query for this instance. Its progress is discarded."
+                    : "Enable this query for this instance.")
+                .accessibilityLabel(toggle.name)
+                .accessibilityValue(toggle.isEnabled ? "Enabled" : "Disabled")
+            }
+        }
     }
 }
 
