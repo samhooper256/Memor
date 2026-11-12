@@ -1200,6 +1200,8 @@ private struct StudyQueryTypeToggleList: View {
                     .contentShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .buttonStyle(.plain)
+                // The pointing hand over the whole chip, name and checkbox alike.
+                .pointerStyle(.link)
                 .help(toggle.isEnabled
                     ? "Disable this query for this instance. Its progress is discarded."
                     : "Enable this query for this instance.")
