@@ -15,12 +15,34 @@ struct TypesPageView: View {
     @EnvironmentObject private var shortcutSettings: ShortcutSettings
     let appDatabase: AppDatabase
 
+    /// A popover dropped from one type's row: naming its duplicate, or naming
+    /// a new extension of it. One item, so a row carries a single popover.
+    private enum RowPopover: Identifiable {
+        case duplicate(FlashcardType)
+        case addExtension(FlashcardType)
+
+        var type: FlashcardType {
+            switch self {
+            case .duplicate(let type), .addExtension(let type): return type
+            }
+        }
+
+        var id: String {
+            switch self {
+            case .duplicate(let type): return "duplicate-\(type.id)"
+            case .addExtension(let type): return "extension-\(type.id)"
+            }
+        }
+    }
+
     @State private var selectedType: FlashcardType?
+    // Every type, each parent directly followed by its extensions.
     @State private var types: [FlashcardType] = []
     @State private var highlightedTypeID: Int64?
     @State private var searchText = ""
     @State private var errorMessage: String?
     @State private var typePendingDeletion: FlashcardType?
+    @State private var extensionPendingDeletion: FlashcardType?
 
     @State private var isAddTypePopoverPresented = false
     @State private var newTypeName = ""
@@ -28,26 +50,39 @@ struct TypesPageView: View {
     @FocusState private var isNewTypeNameFocused: Bool
     @FocusState private var isSearchFocused: Bool
 
-    @State private var duplicateSourceType: FlashcardType?
-    @State private var duplicateTypeName = ""
-    @State private var duplicateTypeError: String?
-    @FocusState private var isDuplicateTypeNameFocused: Bool
+    @State private var rowPopover: RowPopover?
+    @State private var rowPopoverName = ""
+    @State private var rowPopoverError: String?
+    @FocusState private var isRowPopoverNameFocused: Bool
 
+    // Extensions are listed under their parent, not counted as types.
     private var titleText: String {
-        let count = types.count
+        let count = types.count(where: { !$0.isExtension })
         let noun = count == 1 ? "Type" : "Types"
         return "\(count) \(noun)"
     }
 
+    // The rows shown: every type whose (canonical) name matches the search —
+    // plus the parent of a matching extension, so the nesting stays readable.
     private var filteredTypes: [FlashcardType] {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return types }
-        return types.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        let matching = types.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        let shownIDs = Set(matching.map(\.id)).union(matching.compactMap(\.parentTypeID))
+        return types.filter { shownIDs.contains($0.id) }
     }
 
     // The keyboard-selected ("currently selected") type on the list page.
     private var highlightedType: FlashcardType? {
         filteredTypes.first { $0.id == highlightedTypeID }
+    }
+
+    private func parentName(of type: FlashcardType) -> String {
+        types.first { $0.id == type.parentTypeID }?.name ?? "the parent type"
+    }
+
+    private func extensionCount(of type: FlashcardType) -> Int {
+        types.count(where: { $0.parentTypeID == type.id })
     }
 
     // Moves the keyboard selection up (-1) or down (+1) through filteredTypes,
@@ -65,8 +100,14 @@ struct TypesPageView: View {
                 TypeDetailPageView(
                     type: selectedType,
                     appDatabase: appDatabase,
-                    onBack: { self.selectedType = nil }
+                    onBack: { self.selectedType = nil },
+                    onOpenType: { typeID in
+                        Task { await openType(typeID: typeID) }
+                    }
                 )
+                // One page per type: going from an extension to its parent
+                // (or back) must rebuild the page's state, not reuse it.
+                .id(selectedType.id)
             } else {
                 typesListPage
             }
@@ -100,16 +141,7 @@ struct TypesPageView: View {
         .onChange(of: navigationState.requestedTypeDetailID) { _, typeID in
             guard let typeID else { return }
             navigationState.requestedTypeDetailID = nil
-            if let type = types.first(where: { $0.id == typeID }) {
-                selectedType = type
-            } else {
-                Task {
-                    await loadTypes()
-                    if let type = types.first(where: { $0.id == typeID }) {
-                        selectedType = type
-                    }
-                }
-            }
+            Task { await openType(typeID: typeID) }
         }
         .alert(
             "Are you sure you want to delete this type?",
@@ -131,8 +163,47 @@ struct TypesPageView: View {
             Button("Cancel", role: .cancel) {
                 typePendingDeletion = nil
             }
-        } message: { _ in
-            Text("This action is irreversible. All instances of this type will be deleted.")
+        } message: { type in
+            let count = extensionCount(of: type)
+            if count == 0 {
+                Text("This action is irreversible. All instances of this type will be deleted.")
+            } else {
+                Text("This action is irreversible. All instances of this type will be deleted, along with its \(count) \(count == 1 ? "extension" : "extensions") and all of their instances.")
+            }
+        }
+        .alert(
+            "Delete the extension \(extensionPendingDeletion?.name ?? "")?",
+            isPresented: Binding(
+                get: { extensionPendingDeletion != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        extensionPendingDeletion = nil
+                    }
+                }
+            ),
+            presenting: extensionPendingDeletion
+        ) { type in
+            if type.instanceCount > 0 {
+                Button("Delete Extension and Instances", role: .destructive) {
+                    Task { await deleteExtension(type, keepInstances: false) }
+                }
+                Button("Keep Instances as \(parentName(of: type))") {
+                    Task { await deleteExtension(type, keepInstances: true) }
+                }
+            } else {
+                Button("Delete", role: .destructive) {
+                    Task { await deleteExtension(type, keepInstances: false) }
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                extensionPendingDeletion = nil
+            }
+        } message: { type in
+            if type.instanceCount > 0 {
+                Text("This action is irreversible. The extension's own fields and query types are deleted with it. Its \(type.instanceCount) \(type.instanceCount == 1 ? "instance" : "instances") can be deleted too, or kept as plain \(parentName(of: type)) instances — kept instances still lose their values in the extension's fields and their progress on its query types.")
+            } else {
+                Text("This action is irreversible. The extension's own fields and query types are deleted with it.")
+            }
         }
     }
 
@@ -186,26 +257,37 @@ struct TypesPageView: View {
                         ForEach(filteredTypes) { type in
                             TypeRowView(
                                 type: type,
+                                parentName: type.isExtension ? parentName(of: type) : nil,
                                 isHighlighted: type.id == highlightedTypeID,
                                 onOpen: {
                                     selectedType = type
                                 },
                                 onDelete: {
-                                    typePendingDeletion = type
-                                }
+                                    if type.isExtension {
+                                        extensionPendingDeletion = type
+                                    } else {
+                                        typePendingDeletion = type
+                                    }
+                                },
+                                onAddExtension: type.canHaveExtensions ? { presentRowPopover(.addExtension(type)) } : nil
                             )
                             .contextMenu {
-                                if !type.isBuiltin {
+                                if type.canHaveExtensions {
+                                    Button("Add Extension…") {
+                                        presentRowPopover(.addExtension(type))
+                                    }
+                                }
+                                if !type.isBuiltin && !type.isExtension {
                                     Button("Duplicate Type") {
-                                        duplicateTypeName = ""
-                                        duplicateTypeError = nil
-                                        duplicateSourceType = type
+                                        presentRowPopover(.duplicate(type))
                                     }
                                 }
                             }
-                            .popover(item: scopedPopoverItem($duplicateSourceType, to: type), arrowEdge: .bottom) { source in
-                                duplicateTypePopover(source: source)
+                            .popover(item: rowPopoverBinding(for: type), arrowEdge: .bottom) { popover in
+                                rowPopoverContent(popover)
                             }
+                            // An extension sits indented under its parent.
+                            .padding(.leading, type.isExtension ? 36 : 0)
                             .id(type.id)
                         }
                     }
@@ -225,7 +307,10 @@ struct TypesPageView: View {
         }
         .background {
             ListKeyNavigationHandler(
-                isEnabled: !isAddTypePopoverPresented && typePendingDeletion == nil && duplicateSourceType == nil,
+                isEnabled: !isAddTypePopoverPresented
+                    && typePendingDeletion == nil
+                    && extensionPendingDeletion == nil
+                    && rowPopover == nil,
                 onMoveUp: { moveHighlight(by: -1) },
                 onMoveDown: { moveHighlight(by: 1) },
                 onOpen: {
@@ -239,93 +324,106 @@ struct TypesPageView: View {
     }
 
     private var addTypePopover: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Add Type")
-                .font(.headline)
+        NamePopoverContent(
+            title: "Add Type",
+            placeholder: "Type Name",
+            commitTitle: "Create",
+            name: $newTypeName,
+            errorMessage: addTypeError,
+            isNameFocused: $isNewTypeNameFocused,
+            onCommit: { Task { await addType() } },
+            onCancel: { isAddTypePopoverPresented = false }
+        )
+    }
 
-            TextField("Type Name", text: $newTypeName)
-                .solidFocusField()
-                .focused($isNewTypeNameFocused)
-                .onSubmit {
-                    Task { await addType() }
+    // A row sees the shared popover item only when it is that row's own.
+    private func rowPopoverBinding(for type: FlashcardType) -> Binding<RowPopover?> {
+        Binding(
+            get: { rowPopover?.type.id == type.id ? rowPopover : nil },
+            set: { newValue in
+                if newValue == nil, rowPopover?.type.id == type.id {
+                    rowPopover = nil
                 }
-
-            if let addTypeError {
-                Text(addTypeError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+        )
+    }
 
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    isAddTypePopoverPresented = false
-                }
-                Button("Create") {
-                    Task { await addType() }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(newTypeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }
-        .padding(16)
-        .frame(width: 320)
-        .onAppear {
-            isNewTypeNameFocused = true
+    private func presentRowPopover(_ popover: RowPopover) {
+        rowPopoverName = ""
+        rowPopoverError = nil
+        rowPopover = popover
+    }
+
+    @ViewBuilder
+    private func rowPopoverContent(_ popover: RowPopover) -> some View {
+        switch popover {
+        case .duplicate(let source):
+            NamePopoverContent(
+                title: "Duplicate \u{201C}\(source.name)\u{201D}",
+                placeholder: "New Type Name",
+                commitTitle: "Duplicate",
+                name: $rowPopoverName,
+                errorMessage: rowPopoverError,
+                isNameFocused: $isRowPopoverNameFocused,
+                onCommit: { Task { await duplicateType(source: source) } },
+                onCancel: { rowPopover = nil }
+            )
+        case .addExtension(let parent):
+            NamePopoverContent(
+                title: "Add Extension of \u{201C}\(parent.name)\u{201D}",
+                placeholder: "Extension Name",
+                caption: "The extension is named \(parent.name).\(rowPopoverName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "name" : rowPopoverName.trimmingCharacters(in: .whitespacesAndNewlines)). It has all of \(parent.name)'s fields and query types, plus its own.",
+                commitTitle: "Create",
+                name: $rowPopoverName,
+                errorMessage: rowPopoverError,
+                isNameFocused: $isRowPopoverNameFocused,
+                onCommit: { Task { await addExtension(parent: parent) } },
+                onCancel: { rowPopover = nil }
+            )
         }
     }
 
-    private func duplicateTypePopover(source: FlashcardType) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Duplicate \u{201C}\(source.name)\u{201D}")
-                .font(.headline)
-
-            TextField("New Type Name", text: $duplicateTypeName)
-                .solidFocusField()
-                .focused($isDuplicateTypeNameFocused)
-                .onSubmit {
-                    Task { await duplicateType(source: source) }
-                }
-
-            if let duplicateTypeError {
-                Text(duplicateTypeError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    duplicateSourceType = nil
-                }
-                Button("Duplicate") {
-                    Task { await duplicateType(source: source) }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(duplicateTypeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+    /// Opens a type's detail page — from the Edit Type shortcut, or from one
+    /// detail page to another (an extension's parent, a parent's extension).
+    @MainActor
+    private func openType(typeID: Int64) async {
+        if let type = types.first(where: { $0.id == typeID }) {
+            selectedType = type
+            return
         }
-        .padding(16)
-        .frame(width: 320)
-        .onAppear {
-            isDuplicateTypeNameFocused = true
+        await loadTypes()
+        if let type = types.first(where: { $0.id == typeID }) {
+            selectedType = type
         }
     }
 
     @MainActor
     private func duplicateType(source: FlashcardType) async {
-        let trimmedName = duplicateTypeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = rowPopoverName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
         do {
             let newType = try appDatabase.duplicateType(sourceTypeID: source.id, name: trimmedName)
             types = try appDatabase.fetchTypes()
-            duplicateSourceType = nil
+            rowPopover = nil
             selectedType = newType
             errorMessage = nil
         } catch {
-            duplicateTypeError = (error as? DatabaseError)?.message ?? "Failed to duplicate type."
+            rowPopoverError = (error as? DatabaseError)?.message ?? "Failed to duplicate type."
+        }
+    }
+
+    @MainActor
+    private func addExtension(parent: FlashcardType) async {
+        let trimmedName = rowPopoverName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { return }
+        do {
+            let newType = try appDatabase.createTypeExtension(parentTypeID: parent.id, name: trimmedName)
+            types = try appDatabase.fetchTypes()
+            rowPopover = nil
+            selectedType = newType
+            errorMessage = nil
+        } catch {
+            rowPopoverError = (error as? DatabaseError)?.message ?? "Failed to add the extension."
         }
     }
 
@@ -363,6 +461,73 @@ struct TypesPageView: View {
             errorMessage = nil
         } catch {
             errorMessage = "Failed to delete type."
+        }
+    }
+
+    @MainActor
+    private func deleteExtension(_ type: FlashcardType, keepInstances: Bool) async {
+        do {
+            try appDatabase.deleteTypeExtension(typeID: type.id, keepInstances: keepInstances)
+            types = try appDatabase.fetchTypes()
+            extensionPendingDeletion = nil
+            errorMessage = nil
+            // Its instances changed type (or went away): let the open pages refetch.
+            NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
+        } catch {
+            errorMessage = (error as? DatabaseError)?.message ?? "Failed to delete the extension."
+        }
+    }
+}
+
+/// The name-entry popover of the Types list: a headline, a name field, an
+/// optional caption and in-place error, Cancel + a commit button.
+private struct NamePopoverContent: View {
+    let title: String
+    let placeholder: String
+    var caption: String? = nil
+    let commitTitle: String
+    @Binding var name: String
+    let errorMessage: String?
+    let isNameFocused: FocusState<Bool>.Binding
+    let onCommit: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title)
+                .font(.headline)
+
+            TextField(placeholder, text: $name)
+                .solidFocusField()
+                .focused(isNameFocused)
+                .onSubmit(onCommit)
+
+            if let caption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel", action: onCancel)
+                Button(commitTitle, action: onCommit)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+        .onAppear {
+            isNameFocused.wrappedValue = true
         }
     }
 }
@@ -405,9 +570,13 @@ extension FlashcardType {
 
 private struct TypeRowView: View {
     let type: FlashcardType
+    /// The parent's name for an extension's row, nil for an ordinary type.
+    let parentName: String?
     let isHighlighted: Bool
     let onOpen: () -> Void
     let onDelete: () -> Void
+    /// Nil for a type that can't be extended (a map type, an extension).
+    let onAddExtension: (() -> Void)?
 
     @State private var isHovered = false
 
@@ -418,19 +587,38 @@ private struct TypeRowView: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if type.isExtension {
+                Image(systemName: "arrow.turn.down.right")
+                    .foregroundStyle(.secondary)
+                    .font(.body)
+            }
+
             Image(systemName: type.kindIcon.name)
                 .foregroundStyle(type.kindIcon.color)
-                .font(.title3)
+                .font(type.isExtension ? .body : .title3)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(type.name)
-                        .font(.title3)
-                        .fontWeight(.medium)
-                        .foregroundStyle(.primary)
+                    // "Parent." dimmed, so the extension's own name stands out.
+                    HStack(spacing: 0) {
+                        if let parentName {
+                            Text("\(parentName)\(String(TYPE_EXTENSION_NAME_SEPARATOR))")
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(type.ownName)
+                            .foregroundStyle(.primary)
+                    }
+                    .font(type.isExtension ? .body : .title3)
+                    .fontWeight(.medium)
 
                     if type.isBuiltin {
                         Text("(built-in)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    if type.isExtension {
+                        Text("(extension)")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -443,7 +631,7 @@ private struct TypeRowView: View {
                 DescriptionDisplay(type.description)
             }
         }
-        .padding(16)
+        .padding(type.isExtension ? 12 : 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(NSColor.controlBackgroundColor))
         .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -459,6 +647,11 @@ private struct TypeRowView: View {
 
                 if isHovered {
                     HStack(spacing: 2) {
+                        if let onAddExtension {
+                            HoverIconButton(systemName: "plus.square.on.square", action: onAddExtension)
+                                .help("Add an extension of \(type.name)")
+                        }
+
                         if !type.isBuiltin {
                             HoverIconButton(systemName: "trash", tint: .red, action: onDelete)
                         }
@@ -471,7 +664,7 @@ private struct TypeRowView: View {
                         CopyIDButton(id: type.id)
                             .padding(.leading, 4)
                     }
-                    .padding(8)
+                    .padding(type.isExtension ? 4 : 8)
                 }
             }
         }
@@ -490,4 +683,3 @@ private struct TypeRowView: View {
         }
     }
 }
-

@@ -3307,11 +3307,18 @@ struct AppDatabase {
     }
 
     /// Creates a new query type that copies the source query type's
-    /// question/answer HTML verbatim, under the same type.
-    func duplicateQueryType(sourceQueryTypeID: Int64, name: String) throws -> QueryType {
+    /// question/answer HTML verbatim, under the same type — or under
+    /// `intoTypeID`: a type extension copying a query type it inherits makes
+    /// the copy its own (and so editable there). The destination must be the
+    /// source's type or an extension of it.
+    func duplicateQueryType(sourceQueryTypeID: Int64, name: String, intoTypeID: Int64? = nil) throws -> QueryType {
         try dbQueue.write { db in
             guard let source = try Self.fetchQueryType(db: db, queryTypeID: sourceQueryTypeID) else {
                 throw DatabaseError(message: "Source query type not found.")
+            }
+            let destinationTypeID = intoTypeID ?? source.typeID
+            guard try Self.fetchLineageTypeIDs(db: db, typeID: destinationTypeID).contains(source.typeID) else {
+                throw DatabaseError(message: "A query type can only be duplicated into its own type or an extension of it.")
             }
 
             try db.execute(
@@ -3319,12 +3326,12 @@ struct AppDatabase {
                     INSERT INTO query_type (type_id, name, question_html, answer_html)
                     VALUES (?, ?, ?, ?)
                     """,
-                arguments: [source.typeID, name, source.questionHTML, source.answerHTML]
+                arguments: [destinationTypeID, name, source.questionHTML, source.answerHTML]
             )
 
             return QueryType(
                 id: db.lastInsertedRowID,
-                typeID: source.typeID,
+                typeID: destinationTypeID,
                 name: name,
                 questionHTML: source.questionHTML,
                 answerHTML: source.answerHTML
@@ -3569,10 +3576,12 @@ struct AppDatabase {
     /// type and its extensions, in any direction, Person's family too — keeps
     /// the instance's row: the shared (parent's) fields keep their values
     /// whatever `fieldMapping` says, only the destination's own fields are
-    /// mapped, the source's own fields are cleared, and an enabled query type
-    /// the two types share keeps its SRS data unless `queryDataSources` maps
-    /// it elsewhere. A person's relationships and built-in queries are
-    /// untouched. Converting a person OUT of Person's family is not supported.
+    /// mapped, the source's own fields are cleared; and the shared (parent's)
+    /// query types stay exactly as they are on each instance — enabled or
+    /// not, SRS data intact — whatever `enabledDestQueryTypeIDs` says, which
+    /// then governs only the destination's own query types. A person's
+    /// relationships and built-in queries are untouched. Converting a person
+    /// OUT of Person's family is not supported.
     func changeInstanceType(
         instanceIDs: [Int64],
         sourceTypeID: Int64,
@@ -3630,13 +3639,13 @@ struct AppDatabase {
                 throw DatabaseError(message: "Query type does not belong to the destination type.")
             }
             let sourceQueryTypeIDs = Set(try Self.fetchQueryTypes(db: db, typeID: sourceTypeID).map(\.id))
-            // A query type both types have (the parent's, within a family)
-            // keeps its SRS data by default: it copies from itself.
-            var queryDataSources = queryDataSources
-            for queryTypeID in enabledDestQueryTypeIDs
-            where sourceQueryTypeIDs.contains(queryTypeID) && queryDataSources[queryTypeID] == nil {
-                queryDataSources[queryTypeID] = queryTypeID
-            }
+            // Within a family, the query types both types have (the parent's)
+            // stay exactly as they are on each instance — enabled or not,
+            // SRS data intact; the selection governs only the rest.
+            let sharedQueryTypeIDs = isSameFamily
+                ? sourceQueryTypeIDs.intersection(validDestQueryTypeIDs)
+                : []
+            let selectedDestQueryTypeIDs = enabledDestQueryTypeIDs.subtracting(sharedQueryTypeIDs)
             // Validate the copy-data mapping: dest keys and source values must each
             // belong to their respective types.
             for (destQueryTypeID, sourceQueryTypeID) in queryDataSources {
@@ -3734,9 +3743,10 @@ struct AppDatabase {
 
                 // 6. Reset queries to exactly the selected destination query types,
                 //    copying SRS data where a "Copy Data From" source query exists on
-                //    this instance (read before the delete wipes it).
+                //    this instance (read before the delete wipes it). Within a
+                //    family the shared query types' rows are left alone.
                 var copiedSRSByDestQueryTypeID: [Int64: Row] = [:]
-                for queryTypeID in enabledDestQueryTypeIDs {
+                for queryTypeID in selectedDestQueryTypeIDs {
                     guard let sourceQueryTypeID = queryDataSources[queryTypeID] else { continue }
                     if let srsRow = try Row.fetchOne(
                         db,
@@ -3750,11 +3760,13 @@ struct AppDatabase {
                         copiedSRSByDestQueryTypeID[queryTypeID] = srsRow
                     }
                 }
+                // (Query type ids, never user text: safe to inline.)
+                let keptQueryTypeIDs = sharedQueryTypeIDs.sorted().map(String.init).joined(separator: ", ")
                 try db.execute(
-                    sql: "DELETE FROM query WHERE instance_id = ?",
+                    sql: "DELETE FROM query WHERE instance_id = ? AND query_type_id NOT IN (\(keptQueryTypeIDs))",
                     arguments: [instanceID]
                 )
-                for queryTypeID in enabledDestQueryTypeIDs.sorted() {
+                for queryTypeID in selectedDestQueryTypeIDs.sorted() {
                     if let srsRow = copiedSRSByDestQueryTypeID[queryTypeID] {
                         try db.execute(
                             sql: """

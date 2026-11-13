@@ -27,6 +27,7 @@ private struct QueryTypeEditorPane: View {
     let highlightedTokens: Set<String>
     let fieldNames: Set<String>
     let booleanFieldNames: Set<String>
+    var isEditable = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -45,6 +46,7 @@ private struct QueryTypeEditorPane: View {
                 highlightedTokens: highlightedTokens,
                 fieldNames: fieldNames,
                 booleanFieldNames: booleanFieldNames,
+                isEditable: isEditable,
                 isFocused: Binding(
                     get: { activeEditor == editor },
                     set: { isFocused in
@@ -67,6 +69,9 @@ struct PlainCodeTextView: NSViewRepresentable {
     let highlightedTokens: Set<String>
     let fieldNames: Set<String>
     let booleanFieldNames: Set<String>
+    /// False shows the text read-only (still selectable and copyable) — a
+    /// type extension's page showing a query type it inherits.
+    var isEditable = true
     @Binding var isFocused: Bool
 
     func makeCoordinator() -> Coordinator {
@@ -102,6 +107,7 @@ struct PlainCodeTextView: NSViewRepresentable {
         textView.font = .monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         textView.textColor = .labelColor
         textView.string = text
+        textView.isEditable = isEditable
         textView.onFocusChange = { isFocused in
             DispatchQueue.main.async {
                 context.coordinator.isFocused = isFocused
@@ -121,6 +127,10 @@ struct PlainCodeTextView: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = context.coordinator.textView else { return }
+
+        if textView.isEditable != isEditable {
+            textView.isEditable = isEditable
+        }
 
         if textView.string != text {
             textView.string = text
@@ -340,6 +350,12 @@ struct QueryTypeEditorsSplitView: View {
     let booleanFieldNames: Set<String>
     @Binding var activeEditor: FocusedEditor?
     @Binding var splitRatio: CGFloat
+    /// The pane headers; a type extension's page says whose HTML is shown
+    /// and that its CSS comes after the parent's.
+    var htmlTitle = "HTML"
+    var cssTitle = "CSS"
+    /// False makes the HTML pane read-only (an inherited query type).
+    var isHTMLEditable = true
 
     @State private var dragStartDividerX: CGFloat?
 
@@ -360,11 +376,12 @@ struct QueryTypeEditorsSplitView: View {
                 QueryTypeEditorPane(
                     activeEditor: $activeEditor,
                     editor: .html,
-                    title: "HTML",
+                    title: htmlTitle,
                     text: $htmlText,
                     highlightedTokens: ["{{#QuestionContent}}", "{{#Tags}}", "{{#InstanceID}}"],
                     fieldNames: fieldNames,
-                    booleanFieldNames: booleanFieldNames
+                    booleanFieldNames: booleanFieldNames,
+                    isEditable: isHTMLEditable
                 )
                     .frame(width: leftPaneWidth)
 
@@ -404,7 +421,7 @@ struct QueryTypeEditorsSplitView: View {
                 QueryTypeEditorPane(
                     activeEditor: $activeEditor,
                     editor: .css,
-                    title: "CSS",
+                    title: cssTitle,
                     text: $cssText,
                     highlightedTokens: [],
                     fieldNames: [],

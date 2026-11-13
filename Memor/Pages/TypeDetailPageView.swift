@@ -13,6 +13,9 @@ struct TypeDetailPageView: View {
     let type: FlashcardType
     let appDatabase: AppDatabase
     let onBack: () -> Void
+    /// Opens another type's detail page in place of this one: an extension's
+    /// parent, or one of a parent's extensions.
+    let onOpenType: (Int64) -> Void
 
     @EnvironmentObject private var manageOfficesWindowState: ManageOfficesWindowState
     @Environment(\.openWindow) private var openWindow
@@ -54,6 +57,7 @@ struct TypeDetailPageView: View {
     @State private var descriptionSaveTask: Task<Void, Never>?
     @State private var isRenameTypePopoverPresented = false
     @State private var renamedTypeName = ""
+    @State private var renameTypeError: String?
     @State private var isRenameQueryTypePopoverPresented = false
     @State private var renamedQueryTypeName = ""
     @State private var isAddQueryTypePopoverPresented = false
@@ -84,6 +88,40 @@ struct TypeDetailPageView: View {
     private static let builtinOfficeQueriesSelectionID: Int64 = -2
     private static let builtinOfficeQueryFooterSelectionID: Int64 = -3
 
+    // MARK: Type extensions
+    //
+    // On a type extension's page, `fields` and `queryTypes` hold the PARENT's
+    // (inherited) entries too — an entry's `typeID` says whose it is. The
+    // inherited ones are shown read-only; only the extension's own can be
+    // added, edited, reordered or deleted here. The CSS editor holds the
+    // extension's own CSS, which renders after the parent's.
+
+    /// The parent's name, for an extension's page ("" until loaded).
+    @State private var parentTypeName = ""
+    /// The parent's CSS, which the preview applies before the extension's.
+    @State private var parentTypeCSS = ""
+    /// A parent type's extensions, linked from its page.
+    @State private var extensions: [FlashcardType] = []
+    /// The name a rename edits: the type's own (an extension's part after
+    /// the period).
+    @State private var displayedOwnName = ""
+
+    /// The type's own fields — all of them, for an ordinary type.
+    private var ownFields: [TypeField] {
+        fields.filter { $0.typeID == type.id }
+    }
+
+    /// An extension's inherited (parent's) fields; none for an ordinary type.
+    private var inheritedFields: [TypeField] {
+        fields.filter { $0.typeID != type.id }
+    }
+
+    /// Whether the selected query type belongs to the parent — shown, but
+    /// not editable here.
+    private var isSelectedQueryTypeInherited: Bool {
+        selectedQueryType.map { $0.typeID != type.id } ?? false
+    }
+
     private var selectedQueryType: QueryType? {
         guard let selectedQueryTypeID else { return nil }
         return queryTypes.first(where: { $0.id == selectedQueryTypeID })
@@ -91,17 +129,17 @@ struct TypeDetailPageView: View {
 
     /// Whether the synthetic "Built-in Relationship Queries" entry is selected.
     private var isBuiltinQueriesSelected: Bool {
-        type.isPerson && selectedQueryTypeID == Self.builtinQueriesSelectionID
+        type.isBuiltinPerson && selectedQueryTypeID == Self.builtinQueriesSelectionID
     }
 
     /// Whether the synthetic "Built-in Office Query Details" entry is selected.
     private var isBuiltinOfficeQueriesSelected: Bool {
-        type.isPerson && selectedQueryTypeID == Self.builtinOfficeQueriesSelectionID
+        type.isBuiltinPerson && selectedQueryTypeID == Self.builtinOfficeQueriesSelectionID
     }
 
     /// Whether the synthetic "Built-in Office Query Answer Footer" entry is selected.
     private var isBuiltinOfficeQueryFooterSelected: Bool {
-        type.isPerson && selectedQueryTypeID == Self.builtinOfficeQueryFooterSelectionID
+        type.isBuiltinPerson && selectedQueryTypeID == Self.builtinOfficeQueryFooterSelectionID
     }
 
     /// Any synthetic built-in entry (all are Question-only, non-renameable).
@@ -112,13 +150,27 @@ struct TypeDetailPageView: View {
     /// The query-types toolbar + editor show whenever there's something to edit:
     /// any user query type, or (on Person) always, thanks to the built-in entries.
     private var showsQueryTypesSection: Bool {
-        type.isPerson || !displayedQueryTypes.isEmpty
+        type.isBuiltinPerson || !displayedQueryTypes.isEmpty
     }
 
+    /// By id — on an extension's page the inherited query types first, then
+    /// its own.
     private var displayedQueryTypes: [QueryType] {
         queryTypes.sorted { lhs, rhs in
-            lhs.id < rhs.id
+            let lhsIsOwn = lhs.typeID == type.id
+            let rhsIsOwn = rhs.typeID == type.id
+            if lhsIsOwn != rhsIsOwn { return !lhsIsOwn }
+            return lhs.id < rhs.id
         }
+    }
+
+    /// The query type selected when the page opens or the selection is lost:
+    /// the type's first own one, else the first inherited one, else (Person)
+    /// the built-in entry.
+    private var defaultQueryTypeSelectionID: Int64? {
+        displayedQueryTypes.first(where: { $0.typeID == type.id })?.id
+            ?? displayedQueryTypes.first?.id
+            ?? (type.isBuiltinPerson ? Self.builtinQueriesSelectionID : nil)
     }
 
     var body: some View {
@@ -190,7 +242,7 @@ struct TypeDetailPageView: View {
                         .fontWeight(.semibold)
                         .textSelection(.enabled)
 
-                    if type.isPerson {
+                    if type.isBuiltinPerson {
                         Text("(built-in)")
                             .font(.title3)
                             .foregroundStyle(.secondary)
@@ -204,9 +256,12 @@ struct TypeDetailPageView: View {
                         .buttonStyle(.bordered)
                     }
 
-                    if !type.isPerson {
+                    if !type.isBuiltinPerson {
                     Button {
-                        renamedTypeName = displayedTypeName.isEmpty ? type.name : displayedTypeName
+                        // An extension's rename edits its own name — the part
+                        // after the period.
+                        renamedTypeName = displayedOwnName.isEmpty ? type.ownName : displayedOwnName
+                        renameTypeError = nil
                         activeEditor = nil
                         NSApp.keyWindow?.makeFirstResponder(nil)
                         isRenameTypePopoverPresented = true
@@ -217,10 +272,10 @@ struct TypeDetailPageView: View {
                     .buttonStyle(.plain)
                     .popover(isPresented: $isRenameTypePopoverPresented, arrowEdge: .bottom) {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("Edit Type Name")
+                            Text(type.isExtension ? "Edit Extension Name" : "Edit Type Name")
                                 .font(.headline)
 
-                            TextField("Type Name", text: $renamedTypeName)
+                            TextField(type.isExtension ? "Extension Name" : "Type Name", text: $renamedTypeName)
                                 .solidFocusField()
                                 .focused($isRenameTypeNameFocused)
                                 .onSubmit {
@@ -228,6 +283,13 @@ struct TypeDetailPageView: View {
                                         await renameType()
                                     }
                                 }
+
+                            if let renameTypeError {
+                                Text(renameTypeError)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
 
                             HStack {
                                 Spacer()
@@ -259,6 +321,8 @@ struct TypeDetailPageView: View {
                 }
                 .frame(maxWidth: .infinity)
 
+                extensionLinksRow
+
                 DescriptionEditor(text: $description)
                     .onChange(of: description) { _, newValue in
                         descriptionSaveTask?.cancel()
@@ -278,8 +342,30 @@ struct TypeDetailPageView: View {
                         .fontWeight(.semibold)
 
                     VStack(alignment: .leading, spacing: 6) {
+                    if type.isExtension {
+                        // The parent's fields: every instance of the
+                        // extension has them, but they are edited on the
+                        // parent's page.
+                        Text("Inherited from \(parentTypeName)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+
+                        InheritedFieldsListView(fields: inheritedFields)
+
+                        Text("Added by this extension")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 8)
+
+                        if ownFields.isEmpty {
+                            Text("No fields of its own yet.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if !ownFields.isEmpty {
                     FieldsSectionView(
-                        fields: fields,
+                        fields: ownFields,
                         onEditField: { field in
                             renamedFieldName = field.name
                             fieldPendingRename = field
@@ -291,6 +377,7 @@ struct TypeDetailPageView: View {
                             Task { await reorderFields(orderedIDs: orderedIDs) }
                         }
                     )
+                    }
 
                     RenameFieldPopoverAnchor(
                         fieldPendingRename: $fieldPendingRename,
@@ -362,7 +449,7 @@ struct TypeDetailPageView: View {
                     }
                     }
 
-                    if type.isPerson {
+                    if type.isBuiltinPerson {
                         personBuiltinQueriesSection
                         personOfficeQueriesSection
                     }
@@ -436,6 +523,45 @@ struct TypeDetailPageView: View {
             guard isPresented else { return }
             activeEditor = nil
             NSApp.keyWindow?.makeFirstResponder(nil)
+        }
+    }
+
+    /// Under the title: an extension's link to its parent, or a parent's
+    /// links to its extensions (nothing for a type without relatives).
+    @ViewBuilder
+    private var extensionLinksRow: some View {
+        if type.isExtension {
+            HStack(spacing: 6) {
+                Text("Extension of")
+                    .foregroundStyle(.secondary)
+
+                if let parentTypeID = type.parentTypeID {
+                    Button(parentTypeName.isEmpty ? "its parent type" : parentTypeName) {
+                        onOpenType(parentTypeID)
+                    }
+                    .buttonStyle(.link)
+                }
+
+                Text("— its instances have all of that type's fields and query types, plus the ones added here.")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.callout)
+        } else if !extensions.isEmpty {
+            HStack(spacing: 6) {
+                Text(extensions.count == 1 ? "Extension:" : "Extensions:")
+                    .foregroundStyle(.secondary)
+
+                FlowLayout(spacing: 6) {
+                    ForEach(extensions) { typeExtension in
+                        Button(typeExtension.ownName) {
+                            onOpenType(typeExtension.id)
+                        }
+                        .buttonStyle(.link)
+                        .help("Open \(typeExtension.name)")
+                    }
+                }
+            }
+            .font(.callout)
         }
     }
 
@@ -555,7 +681,7 @@ struct TypeDetailPageView: View {
                         // is hidden anyway (deletion falls back to the built-in sentinel).
                         if showsQueryTypesSection, selectedQueryTypeID != nil {
                             Picker("Edit Query Type:", selection: $selectedQueryTypeID) {
-                                if type.isPerson {
+                                if type.isBuiltinPerson {
                                     Text("Built-in Relationship Queries")
                                         .tag(Optional(Self.builtinQueriesSelectionID))
                                     Text("Built-in Office Query Details")
@@ -564,7 +690,11 @@ struct TypeDetailPageView: View {
                                         .tag(Optional(Self.builtinOfficeQueryFooterSelectionID))
                                 }
                                 ForEach(displayedQueryTypes) { queryType in
-                                    Text(queryType.name)
+                                    // An extension's page lists the parent's
+                                    // query types too, marked as inherited.
+                                    Text(queryType.typeID == type.id
+                                         ? queryType.name
+                                         : "\(queryType.name) (from \(parentTypeName))")
                                         .tag(Optional(queryType.id))
                                 }
                             }
@@ -581,7 +711,7 @@ struct TypeDetailPageView: View {
                             }
                             .buttonStyle(.bordered)
                             .foregroundStyle(.secondary)
-                            .disabled(selectedQueryType == nil)
+                            .disabled(selectedQueryType == nil || isSelectedQueryTypeInherited)
                             .popover(isPresented: $isRenameQueryTypePopoverPresented, arrowEdge: .bottom) {
                                 VStack(alignment: .leading, spacing: 12) {
                                     Text("Rename Query Type")
@@ -721,7 +851,7 @@ struct TypeDetailPageView: View {
                             }
                             .buttonStyle(.bordered)
                             .tint(.red)
-                            .disabled(selectedQueryType == nil)
+                            .disabled(selectedQueryType == nil || isSelectedQueryTypeInherited)
                         }
                     }
     }
@@ -766,6 +896,12 @@ struct TypeDetailPageView: View {
                                     .padding(12)
                                 }
                                 .help("What is {{#InstanceID}}?")
+                            }
+
+                            if isSelectedQueryTypeInherited {
+                                Text("Inherited from \(parentTypeName) — read-only here. Duplicate it to make an editable copy for this extension.")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
                             }
 
                             if type.isPerson, !isAnyBuiltinSelected {
@@ -853,13 +989,16 @@ struct TypeDetailPageView: View {
         do {
             let currentType = try appDatabase.fetchType(typeID: type.id) ?? type
             displayedTypeName = currentType.name
+            displayedOwnName = currentType.ownName
             description = currentType.description
             isSyncingEditorState = true
             selectedTypeCSS = currentType.css
             isSyncingEditorState = false
+            try loadTypeRelatives()
+            // Inherited fields and query types included, on an extension's page.
             fields = try appDatabase.fetchFieldsForDisplay(forTypeID: type.id)
             queryTypes = try appDatabase.fetchQueryTypes(forTypeID: type.id)
-            if type.isPerson {
+            if type.isBuiltinPerson {
                 personResetOnConnectionChange = (try? appDatabase.fetchPersonResetQueriesOnConnectionChange()) ?? false
                 personBuiltinQueryHTML = (try? appDatabase.fetchPersonBuiltinQueryHTML()) ?? PERSON_BUILTIN_QUERY_HTML_DEFAULT
                 personOfficeQueryHTML = (try? appDatabase.fetchPersonOfficeQueryHTML()) ?? PERSON_OFFICE_QUERY_HTML_DEFAULT
@@ -867,13 +1006,29 @@ struct TypeDetailPageView: View {
             }
             // Person always has the built-in entries to fall back on, even
             // when the user has deleted every ordinary query type.
-            selectedQueryTypeID = displayedQueryTypes.first?.id
-                ?? (type.isPerson ? Self.builtinQueriesSelectionID : nil)
+            selectedQueryTypeID = defaultQueryTypeSelectionID
             syncSelectedQueryTypeEditorState(selectedQueryTypeID: selectedQueryTypeID)
             refreshPreviewCanvas()
             errorMessage = nil
         } catch {
             errorMessage = "Failed to load type details."
+        }
+    }
+
+    /// The type's relatives: an extension's parent (name + CSS, which the
+    /// preview applies first), or a parent's extensions (linked under the
+    /// title).
+    @MainActor
+    private func loadTypeRelatives() throws {
+        if let parentTypeID = type.parentTypeID {
+            let parentType = try appDatabase.fetchType(typeID: parentTypeID)
+            parentTypeName = parentType?.name ?? ""
+            parentTypeCSS = parentType?.css ?? ""
+            extensions = []
+        } else {
+            parentTypeName = ""
+            parentTypeCSS = ""
+            extensions = try appDatabase.fetchTypes().filter { $0.parentTypeID == type.id }
         }
     }
 
@@ -890,16 +1045,22 @@ struct TypeDetailPageView: View {
               let latestQueryTypes = try? appDatabase.fetchQueryTypes(forTypeID: type.id)
         else { return }
         displayedTypeName = currentType.name
+        displayedOwnName = currentType.ownName
         if selectedTypeCSS != currentType.css {
             isSyncingEditorState = true
             selectedTypeCSS = currentType.css
             isSyncingEditorState = false
         }
+        // An extension's page also follows its parent's edits (name, CSS,
+        // fields, query types).
+        try? loadTypeRelatives()
+        if let latestFields = try? appDatabase.fetchFieldsForDisplay(forTypeID: type.id) {
+            fields = latestFields
+        }
         queryTypes = latestQueryTypes
         if !isAnyBuiltinSelected,
            !latestQueryTypes.contains(where: { $0.id == selectedQueryTypeID }) {
-            selectedQueryTypeID = displayedQueryTypes.first?.id
-                ?? (type.isPerson ? Self.builtinQueriesSelectionID : nil)
+            selectedQueryTypeID = defaultQueryTypeSelectionID
         }
         syncSelectedQueryTypeEditorState(selectedQueryTypeID: selectedQueryTypeID)
         refreshPreviewCanvas()
@@ -909,7 +1070,7 @@ struct TypeDetailPageView: View {
         isSyncingEditorState = true
         defer { isSyncingEditorState = false }
 
-        if type.isPerson && selectedQueryTypeID == Self.builtinQueriesSelectionID {
+        if type.isBuiltinPerson && selectedQueryTypeID == Self.builtinQueriesSelectionID {
             // No editable answer for built-in queries; the HTML editor shows the
             // shared "details" block sourced from the globals table.
             selectedHTMLContentMode = .query
@@ -918,7 +1079,7 @@ struct TypeDetailPageView: View {
             return
         }
 
-        if type.isPerson && selectedQueryTypeID == Self.builtinOfficeQueriesSelectionID {
+        if type.isBuiltinPerson && selectedQueryTypeID == Self.builtinOfficeQueriesSelectionID {
             // The per-office question template ({{@Office}} etc.); the office
             // answer layout is fixed and never editable.
             selectedHTMLContentMode = .query
@@ -927,7 +1088,7 @@ struct TypeDetailPageView: View {
             return
         }
 
-        if type.isPerson && selectedQueryTypeID == Self.builtinOfficeQueryFooterSelectionID {
+        if type.isBuiltinPerson && selectedQueryTypeID == Self.builtinOfficeQueryFooterSelectionID {
             // The footer injected below the office list in the ANSWER of
             // every built-in office query (empty = no footer).
             selectedHTMLContentMode = .query
@@ -947,7 +1108,8 @@ struct TypeDetailPageView: View {
     }
 
     private func scheduleHTMLAutoSave() {
-        guard let queryTypeID = selectedQueryTypeID else { return }
+        // An inherited query type is read-only on an extension's page.
+        guard let queryTypeID = selectedQueryTypeID, !isSelectedQueryTypeInherited else { return }
         pendingHTMLSaveQueryTypeID = queryTypeID
         pendingHTMLSaveMode = selectedHTMLContentMode
         pendingHTMLSaveText = selectedQueryHTML
@@ -1058,11 +1220,18 @@ struct TypeDetailPageView: View {
 
         do {
             try appDatabase.renameType(typeID: type.id, to: trimmedTypeName)
-            displayedTypeName = trimmedTypeName
+            // The title shows the canonical name ("Parent.name" for an
+            // extension), so read it back rather than assume it.
+            let renamedType = try appDatabase.fetchType(typeID: type.id)
+            displayedTypeName = renamedType?.name ?? trimmedTypeName
+            displayedOwnName = renamedType?.ownName ?? trimmedTypeName
             isRenameTypePopoverPresented = false
+            renameTypeError = nil
             errorMessage = nil
         } catch {
-            errorMessage = (error as? DatabaseError)?.message ?? "Failed to rename type."
+            // Shown in the popover, which stays up: a rejected name (taken,
+            // leading digit, a period) is corrected in place.
+            renameTypeError = (error as? DatabaseError)?.message ?? "Failed to rename type."
         }
     }
 
@@ -1115,9 +1284,13 @@ struct TypeDetailPageView: View {
         guard !trimmedQueryTypeName.isEmpty else { return }
 
         do {
+            // The copy belongs to THIS type: duplicating an inherited query
+            // type on an extension's page gives the extension its own,
+            // editable one.
             let newQueryType = try appDatabase.duplicateQueryType(
                 sourceQueryTypeID: selectedQueryTypeID,
-                name: trimmedQueryTypeName
+                name: trimmedQueryTypeName,
+                intoTypeID: type.id
             )
             queryTypes = try appDatabase.fetchQueryTypes(forTypeID: type.id)
             self.selectedQueryTypeID = newQueryType.id
@@ -1133,8 +1306,7 @@ struct TypeDetailPageView: View {
         do {
             try appDatabase.deleteQueryType(queryTypeID: queryType.id)
             queryTypes = try appDatabase.fetchQueryTypes(forTypeID: type.id)
-            selectedQueryTypeID = displayedQueryTypes.first?.id
-                ?? (type.isPerson ? Self.builtinQueriesSelectionID : nil)
+            selectedQueryTypeID = defaultQueryTypeSelectionID
             queryTypePendingDeletion = nil
             errorMessage = nil
         } catch {
@@ -1157,8 +1329,20 @@ struct TypeDetailPageView: View {
             fieldNames: Set(fields.map(\.name)),
             booleanFieldNames: Set(fields.filter { $0.fieldType == .boolean }.map(\.name)),
             activeEditor: $activeEditor,
-            splitRatio: $editorSplitRatio
+            splitRatio: $editorSplitRatio,
+            htmlTitle: isSelectedQueryTypeInherited ? "HTML — inherited from \(parentTypeName), read-only" : "HTML",
+            cssTitle: type.isExtension ? "CSS — this extension's, applied after \(parentTypeName)'s" : "CSS",
+            isHTMLEditable: !isSelectedQueryTypeInherited
         )
+    }
+
+    /// The CSS the preview renders with: on an extension's page the parent's
+    /// CSS first, then the extension's (the editor's text) — as its
+    /// instances render.
+    private var effectivePreviewTypeCSS: String {
+        type.isExtension
+            ? AppDatabase.combinedTypeCSS(parentCSS: parentTypeCSS, extensionCSS: selectedTypeCSS)
+            : selectedTypeCSS
     }
 
     private var queryTypeEditorsCard: some View {
@@ -1196,7 +1380,7 @@ struct TypeDetailPageView: View {
                 }
             }()
             try PreviewHTMLValidator.validate(generatedHTML)
-            previewHTML = try injectPreviewCSS(into: generatedHTML, typeCSS: selectedTypeCSS)
+            previewHTML = try injectPreviewCSS(into: generatedHTML, typeCSS: effectivePreviewTypeCSS)
             previewErrorMessage = nil
         } catch {
             previewHTML = ""
@@ -1246,7 +1430,7 @@ struct TypeDetailPageView: View {
             isAddFieldPopoverPresented = false
             errorMessage = nil
         } catch {
-            errorMessage = "Failed to add field."
+            errorMessage = (error as? DatabaseError)?.message ?? "Failed to add field."
         }
     }
 
@@ -1294,18 +1478,20 @@ struct TypeDetailPageView: View {
             fieldPendingRename = nil
             errorMessage = nil
         } catch {
-            errorMessage = "Failed to rename field."
+            errorMessage = (error as? DatabaseError)?.message ?? "Failed to rename field."
         }
     }
 
     // Persists a new text-field display order (field_display_index renumbered
-    // 1...N) from the drag-reordered list of field IDs.
+    // 1...N) from the drag-reordered list of field IDs — the type's OWN
+    // fields; an extension's inherited fields keep the parent's order ahead
+    // of them.
     @MainActor
     private func reorderFields(orderedIDs: [Int64]) async {
-        guard orderedIDs != fields.map(\.id) else { return }
-        let reordered = orderedIDs.compactMap { id in fields.first(where: { $0.id == id }) }
-        guard reordered.count == fields.count else { return }
-        fields = reordered
+        guard orderedIDs != ownFields.map(\.id) else { return }
+        let reordered = orderedIDs.compactMap { id in ownFields.first(where: { $0.id == id }) }
+        guard reordered.count == ownFields.count else { return }
+        fields = inheritedFields + reordered
 
         do {
             try appDatabase.setFieldDisplayOrder(typeID: type.id, orderedFieldIDs: reordered.map(\.id))
@@ -1526,6 +1712,51 @@ private struct FieldsSectionView: View {
             withAnimation(.easeInOut(duration: 0.15)) {
                 liveOrder = order
             }
+        }
+    }
+}
+
+/// The parent's fields on a type extension's page: the same rows as the
+/// editable list, without the drag handle or the edit/delete buttons.
+private struct InheritedFieldsListView: View {
+    let fields: [TypeField]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(fields.enumerated()), id: \.element.id) { index, field in
+                HStack(spacing: 12) {
+                    Image(systemName: iconName(for: field))
+                        .foregroundStyle(.secondary)
+
+                    Text(field.name)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Image(systemName: "lock.fill")
+                        .foregroundStyle(.tertiary)
+                        .help("Inherited — edit it on the parent type's page")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                if index < fields.count - 1 {
+                    Divider()
+                }
+            }
+        }
+        .background(Color(NSColor.controlBackgroundColor).opacity(0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Color.secondary.opacity(0.15), lineWidth: 1)
+        }
+    }
+
+    private func iconName(for field: TypeField) -> String {
+        switch field.fieldType {
+        case .boolean: return "checkmark.square"
+        case .sex: return "person.fill"
+        case .text: return "textformat"
         }
     }
 }
