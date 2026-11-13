@@ -543,7 +543,7 @@ struct TypeDetailPageView: View {
                     .buttonStyle(.link)
                 }
 
-                Text("— its instances have all of that type's fields and query types, plus the ones added here.")
+                Text("— its instances have all the fields and query types of \(parentTypeName.isEmpty ? "its parent type" : parentTypeName), plus the ones added here.")
                     .foregroundStyle(.secondary)
             }
             .font(.callout)
