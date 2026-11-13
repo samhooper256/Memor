@@ -102,6 +102,7 @@ struct TypeDetailPageView: View {
     @State private var parentTypeCSS = ""
     /// A parent type's extensions, linked from its page.
     @State private var extensions: [FlashcardType] = []
+    @State private var isAddExtensionPopoverPresented = false
     /// The name a rename edits: the type's own (an extension's part after
     /// the period).
     @State private var displayedOwnName = ""
@@ -546,22 +547,57 @@ struct TypeDetailPageView: View {
                     .foregroundStyle(.secondary)
             }
             .font(.callout)
-        } else if !extensions.isEmpty {
-            HStack(spacing: 6) {
-                Text(extensions.count == 1 ? "Extension:" : "Extensions:")
-                    .foregroundStyle(.secondary)
+        } else if type.canHaveExtensions {
+            // The extensions flow as links, with Add Extension after them.
+            FlowLayout(spacing: 8) {
+                if !extensions.isEmpty {
+                    Text(extensions.count == 1 ? "Extension:" : "Extensions:")
+                        .foregroundStyle(.secondary)
+                }
 
-                FlowLayout(spacing: 6) {
-                    ForEach(extensions) { typeExtension in
-                        Button(typeExtension.ownName) {
-                            onOpenType(typeExtension.id)
-                        }
-                        .buttonStyle(.link)
-                        .help("Open \(typeExtension.name)")
+                ForEach(extensions) { typeExtension in
+                    Button(typeExtension.ownName) {
+                        onOpenType(typeExtension.id)
                     }
+                    .buttonStyle(.link)
+                    .help("Open \(typeExtension.name)")
+                }
+
+                Button("Add Extension") {
+                    activeEditor = nil
+                    NSApp.keyWindow?.makeFirstResponder(nil)
+                    isAddExtensionPopoverPresented = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Add an extended version of \(displayedTypeName.isEmpty ? type.name : displayedTypeName): all of its fields and query types, plus its own")
+                .popover(isPresented: $isAddExtensionPopoverPresented, arrowEdge: .bottom) {
+                    RenamePopover(
+                        title: "Add Extension of \u{201C}\(displayedTypeName.isEmpty ? type.name : displayedTypeName)\u{201D}",
+                        placeholder: "Extension Name",
+                        initialName: "",
+                        commitTitle: "Create",
+                        onCommit: { name in addExtension(named: name) },
+                        onCancel: { isAddExtensionPopoverPresented = false }
+                    )
                 }
             }
             .font(.callout)
+        }
+    }
+
+    /// Creates an extension of this type and opens its page. Returns the
+    /// error to show in the popover (a taken name, a period, a leading
+    /// digit), or nil once created.
+    @MainActor
+    private func addExtension(named name: String) -> String? {
+        do {
+            let created = try appDatabase.createTypeExtension(parentTypeID: type.id, name: name)
+            isAddExtensionPopoverPresented = false
+            onOpenType(created.id)
+            return nil
+        } catch {
+            return (error as? DatabaseError)?.message ?? "Failed to add the extension."
         }
     }
 

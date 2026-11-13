@@ -19,7 +19,7 @@ struct TypesHelpWindowView: View {
 
             HelpParagraph("A type extension is an extended version of a type. Its instances have every field and query type of the parent type, plus the fields and query types the extension adds. The extension's CSS is applied after the parent's, so it wins where the two conflict. An extension is named Parent.name—Vocab.Verb is the Verb extension of Vocab.")
 
-            HelpParagraph("Extensions are listed under their parent type. Add one from a type's row—hover it, or right-click it. An extension's page shows the parent's fields and query types, which are edited on the parent's page, above its own. A type can have many extensions; an extension can't be extended itself.")
+            HelpParagraph("Extensions are listed under their parent type. Add one from a type's row—hover it, or right-click it—or with Add Extension on the type's own page. An extension's page shows the parent's fields and query types, which are edited on the parent's page, above its own. A type can have many extensions; an extension can't be extended itself.")
 
             HelpParagraph("Person, PointMap, and BoundaryMap are built-in types—they can't be renamed or deleted, and parts of them (Person's protected fields and built-in queries, the map types' editors) are managed by the app. Person can be extended; the two map types can't.")
 
