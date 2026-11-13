@@ -2575,6 +2575,10 @@ struct InstanceEditorWindowView: View {
     @MainActor
     private func loadInstanceForDuplication(sourceInstanceID: Int64) async {
         do {
+            // A request can retarget a tab mounted before the source's type
+            // existed (a type or extension created since): refresh the list,
+            // or the lookups below — is it a person? — would miss it.
+            types = try appDatabase.fetchTypesOrderedByID()
             let editorData = try appDatabase.fetchInstanceEditorData(instanceID: sourceInstanceID)
             draft.fields = try appDatabase.fetchFieldsForDisplay(forTypeID: editorData.typeID)
             draft.queryTypes = try appDatabase.fetchQueryTypes(forTypeID: editorData.typeID)
