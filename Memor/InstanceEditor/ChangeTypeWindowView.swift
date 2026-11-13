@@ -6,7 +6,11 @@
 //  type with a user-defined field mapping, query-type selection (each checked query
 //  type optionally copying SRS data from a source query type via "Copy Data From"),
 //  and collection handling — preserving each instance's ID. Supports Object->Object
-//  and Object->Person conversions (never away from Person or the map types).
+//  and Object->Person conversions (never away from Person or the map types), type
+//  extensions included on either side. A conversion WITHIN A FAMILY — between a
+//  type and its extensions, Person's family too — keeps what the two types share:
+//  the parent's fields and query types show as "kept as is" (no mapping, no
+//  checkbox), and only the destination's own fields and query types are chosen.
 //
 
 import AppKit
@@ -98,6 +102,26 @@ struct ChangeTypeWindowView: View {
 
     private var instanceCount: Int { windowState.instanceIDs.count }
 
+    /// Whether the conversion stays within a family: between a type and its
+    /// extensions (or two extensions of one type).
+    private var isSameFamily: Bool {
+        guard let sourceType, let destType else { return false }
+        return (sourceType.parentTypeID ?? sourceType.id) == (destType.parentTypeID ?? destType.id)
+    }
+
+    /// A destination field the source type has too — the parent's, within a
+    /// family. Its value is kept as it is.
+    private func isSharedField(_ field: TypeField) -> Bool {
+        isSameFamily && sourceFields.contains { $0.id == field.id }
+    }
+
+    /// A destination query type the source type has too — the parent's,
+    /// within a family. Each instance keeps it as it is (enabled or not, with
+    /// its progress).
+    private func isSharedQueryType(_ queryType: QueryType) -> Bool {
+        isSameFamily && sourceQueryTypes.contains { $0.id == queryType.id }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Text("Converting \(instanceCount) instance\(instanceCount == 1 ? "" : "(s)").")
@@ -120,7 +144,12 @@ struct ChangeTypeWindowView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
 
-                    if destType?.isPerson == true {
+                    if isSameFamily {
+                        Text("\(sourceType?.name ?? "") and \(destType?.name ?? "") share the fields and query types marked “kept as is”: their values, enablement and progress are untouched\(sourceType?.isPerson == true ? ", as are relationships, offices and built-in queries" : ""). Values in fields only \(sourceType?.name ?? "the source type") has are discarded.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if destType?.isPerson == true {
                         Text("Converted instances will have no relationships. Built-in relationship queries start disabled and can be enabled per person in the instance editor.")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -250,7 +279,12 @@ struct ChangeTypeWindowView: View {
                             HStack(spacing: 8) {
                                 Text(field.name)
                                 Spacer(minLength: 8)
-                                if field.fieldType == .sex {
+                                if isSharedField(field) {
+                                    Text("kept as is")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 180, alignment: .leading)
+                                        .help("Both types have this field; its value doesn't change.")
+                                } else if field.fieldType == .sex {
                                     Text("Male (default)")
                                         .foregroundStyle(.secondary)
                                         .frame(width: 180, alignment: .leading)
@@ -295,18 +329,29 @@ struct ChangeTypeWindowView: View {
                         }
                         ForEach(destQueryTypes) { queryType in
                             HStack(spacing: 8) {
-                                Toggle(queryType.name, isOn: destQueryTypeBinding(for: queryType.id))
-                                    .toggleStyle(.checkbox)
-                                Spacer(minLength: 8)
-                                Picker("", selection: queryDataBinding(for: queryType.id)) {
-                                    Text("(None)").tag(Int64?.none)
-                                    ForEach(sourceQueryTypes) { sourceQueryType in
-                                        Text(sourceQueryType.name).tag(Optional(sourceQueryType.id))
+                                if isSharedQueryType(queryType) {
+                                    // Both types have it: each instance keeps
+                                    // it enabled or not, with its progress.
+                                    Text(queryType.name)
+                                    Spacer(minLength: 8)
+                                    Text("kept as is")
+                                        .foregroundStyle(.secondary)
+                                        .frame(width: 180, alignment: .leading)
+                                        .help("Both types have this query type; each instance keeps it enabled or disabled, with its progress.")
+                                } else {
+                                    Toggle(queryType.name, isOn: destQueryTypeBinding(for: queryType.id))
+                                        .toggleStyle(.checkbox)
+                                    Spacer(minLength: 8)
+                                    Picker("", selection: queryDataBinding(for: queryType.id)) {
+                                        Text("(None)").tag(Int64?.none)
+                                        ForEach(sourceQueryTypes) { sourceQueryType in
+                                            Text(sourceQueryType.name).tag(Optional(sourceQueryType.id))
+                                        }
                                     }
+                                    .labelsHidden()
+                                    .frame(width: 180)
+                                    .disabled(!enabledDestQueryTypeIDs.contains(queryType.id))
                                 }
-                                .labelsHidden()
-                                .frame(width: 180)
-                                .disabled(!enabledDestQueryTypeIDs.contains(queryType.id))
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .modifier(DestRowHoverHighlight(row: .queryType(queryType.id), hovered: $hoveredDestRow))
@@ -373,15 +418,15 @@ struct ChangeTypeWindowView: View {
             sourceQueryTypes = try appDatabase.fetchQueryTypes(forTypeID: sourceTypeID)
             queryTypeEnableCounts = try appDatabase.fetchQueryTypeEnableCounts(instanceIDs: windowState.instanceIDs)
 
-            let allTypes = try appDatabase.fetchTypes()
-            destCandidates = allTypes
-                .filter { candidate in
-                    candidate.id != sourceTypeID
-                        && (!candidate.isBuiltin || candidate.isPerson)
-                        && candidate.name != POINTMAP_TYPE_NAME
-                        && candidate.name != BOUNDARYMAP_TYPE_NAME
-                }
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            // Every other non-map type, in the Types list's order (each
+            // parent followed by its extensions). A person converts only
+            // within Person's family — to Person or one of its extensions.
+            let sourceIsPerson = type?.isPerson == true
+            destCandidates = try appDatabase.fetchTypes().filter { candidate in
+                candidate.id != sourceTypeID
+                    && !candidate.isMapType
+                    && (!sourceIsPerson || candidate.isPerson)
+            }
 
             // Reset destination selection on (re)open.
             selectedDestTypeID = nil
@@ -427,8 +472,14 @@ struct ChangeTypeWindowView: View {
         var mapping: [Int64: Int64?] = [:]
         var assignedSourceIDs: Set<Int64> = []
 
-        // Sex is never a mapping target (converted people start as Male).
-        let mappableDestFields = destFields.filter { $0.fieldType != .sex }
+        // Sex is never a mapping target (converted people start as Male), and
+        // a field both types have (within a family) keeps its value.
+        let mappableDestFields = destFields.filter { $0.fieldType != .sex && !isSharedField($0) }
+        // Within a family the shared fields aren't mapping SOURCES either:
+        // their values stay where they are.
+        let sourceFields = isSameFamily
+            ? self.sourceFields.filter { sourceField in !destFields.contains { $0.id == sourceField.id } }
+            : self.sourceFields
 
         for destField in mappableDestFields {
             if let match = sourceFields.first(where: { $0.name == destField.name && !assignedSourceIDs.contains($0.id) }) {

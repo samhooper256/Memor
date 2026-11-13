@@ -192,33 +192,38 @@ struct SearchWindowView: View {
         queryIDsPendingReset.isEmpty ? resultsCount : queryIDsPendingReset.count
     }
 
-    /// Each listed instance's type name, for the context menu's duplicate item.
-    private var instanceTypeNamesByID: [Int64: String] {
-        var result: [Int64: String] = [:]
+    /// A listed instance's type, as the context menu's duplicate item needs
+    /// it: the canonical type name, and whether the instance is a person (of
+    /// Person or of one of its extensions).
+    private typealias InstanceTypeSummary = (typeName: String, isPerson: Bool)
+
+    /// Each listed instance's type, for the context menu's duplicate item.
+    private var instanceTypesByID: [Int64: InstanceTypeSummary] {
+        var result: [Int64: InstanceTypeSummary] = [:]
         for section in instanceSections {
             for instance in section.instances {
-                result[instance.id] = section.typeName
+                result[instance.id] = (section.typeName, section.isPerson)
             }
         }
         return result
     }
 
-    /// The context menu's duplicate item title for an instance of `typeName`,
-    /// or nil when the type can't be duplicated (the Add editor doesn't
-    /// support PointMap/BoundaryMap). A Person is duplicated WITHOUT its
+    /// The context menu's duplicate item title for an instance of `type`, or
+    /// nil when the type can't be duplicated (the Add editor doesn't support
+    /// PointMap/BoundaryMap). A person is duplicated WITHOUT their
     /// relationships — see InstanceEditorWindowView.applyPersonDuplicationData
     /// for what the copy carries — and the title says so.
-    private func duplicateTitle(base: String, typeName: String) -> String? {
-        switch typeName {
+    private func duplicateTitle(base: String, type: InstanceTypeSummary) -> String? {
+        switch type.typeName {
         case POINTMAP_TYPE_NAME, BOUNDARYMAP_TYPE_NAME: return nil
-        case PERSON_TYPE_NAME: return "\(base) without relationship links"
-        default: return base
+        default: return type.isPerson ? "\(base) without relationship links" : base
         }
     }
 
     // When every selected instance belongs to a single convertible type (not a
-    // map, not Person — conversions never leave Person), returns that type plus
-    // the selected ids; otherwise nil. Drives the "Change Type" context-menu item.
+    // map), returns that type plus the selected ids; otherwise nil. Drives the
+    // "Change Type" context-menu item. (A person converts only between Person
+    // and its extensions — the Change Type window offers just those.)
     private func convertibleSelection(_ items: Set<Int64>) -> (typeID: Int64, typeName: String, ids: [Int64])? {
         guard !items.isEmpty else { return nil }
         var matchingSections: [InstanceSearchSection] = []
@@ -227,19 +232,18 @@ struct SearchWindowView: View {
         }
         guard matchingSections.count == 1, let section = matchingSections.first else { return nil }
         guard section.typeName != POINTMAP_TYPE_NAME,
-              section.typeName != BOUNDARYMAP_TYPE_NAME,
-              section.typeName != PERSON_TYPE_NAME else { return nil }
+              section.typeName != BOUNDARYMAP_TYPE_NAME else { return nil }
         let ids = section.instances.map(\.id).filter { items.contains($0) }
         return (section.typeID, section.typeName, ids)
     }
 
-    /// The type name of each instance behind the Queries results (Person
-    /// built-in rows sit in the Person section, so they resolve too).
-    private var queryInstanceTypeNamesByID: [Int64: String] {
-        var result: [Int64: String] = [:]
+    /// The type of each instance behind the Queries results (Person built-in
+    /// rows sit in their type's section, so they resolve too).
+    private var queryInstanceTypesByID: [Int64: InstanceTypeSummary] {
+        var result: [Int64: InstanceTypeSummary] = [:]
         for section in querySections {
             for query in section.queries {
-                result[query.instanceID] = section.typeName
+                result[query.instanceID] = (section.typeName, section.isPerson)
             }
         }
         return result
@@ -642,8 +646,8 @@ struct SearchWindowView: View {
             }
             if items.count == 1,
                let instanceID = items.first,
-               let typeName = instanceTypeNamesByID[instanceID],
-               let title = duplicateTitle(base: "Duplicate", typeName: typeName) {
+               let type = instanceTypesByID[instanceID],
+               let title = duplicateTitle(base: "Duplicate", type: type) {
                 Button(title) {
                     addInstanceWindowState.requestOpenForDuplication(sourceInstanceID: instanceID)
                     openWindow(id: "add-instance")
@@ -726,8 +730,8 @@ struct SearchWindowView: View {
                     editInstanceWindowState.requestOpen(instanceID: instanceID)
                     openWindow(id: "edit-instance")
                 }
-                if let typeName = queryInstanceTypeNamesByID[instanceID],
-                   let title = duplicateTitle(base: "Duplicate instance", typeName: typeName) {
+                if let type = queryInstanceTypesByID[instanceID],
+                   let title = duplicateTitle(base: "Duplicate instance", type: type) {
                     Button(title) {
                         addInstanceWindowState.requestOpenForDuplication(sourceInstanceID: instanceID)
                         openWindow(id: "add-instance")

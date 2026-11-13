@@ -135,7 +135,8 @@ func resolveOfficeSuccessionShortcut(
     appDatabase: AppDatabase,
     draftOffices: [PersonOfficeDraft]? = nil
 ) -> Int64? {
-    guard query.typeName == PERSON_TYPE_NAME else { return nil }
+    // A person: of the Person type or of an extension of it.
+    guard query.isPerson else { return nil }
     let officeID: Int64?
     switch query.personQueryKind {
     case nil, .allOffices:

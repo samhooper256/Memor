@@ -162,7 +162,8 @@ private func substitutingPersonOffices(
     html: String,
     draftOffices: [PersonOfficeDraft]?
 ) throws -> (html: String, typeCSS: String) {
-    guard query.typeName == PERSON_TYPE_NAME, html.contains("_offices") else {
+    // A person: of the Person type or of an extension of it.
+    guard query.isPerson, html.contains("_offices") else {
         return (html, query.typeCSS)
     }
     let substituted: String
