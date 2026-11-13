@@ -3274,7 +3274,11 @@ struct AppDatabase {
         try dbQueue.write { db in
             let fieldsForDisplay = try Self.fetchTypeFields(db: db, typeID: typeID, inDisplayOrder: true)
 
-            guard let primaryDisplayField = fieldsForDisplay.sorted(by: Self.primaryFieldOrdering).first else {
+            // The display field: a field marked primary, else the first in
+            // display order — for a type extension the PARENT's first field
+            // (inherited fields list first; an extension's own display
+            // indices aren't comparable with the parent's).
+            guard let primaryDisplayField = fieldsForDisplay.first(where: \.isPrimary) ?? fieldsForDisplay.first else {
                 throw DatabaseError(message: "Type has no fields.")
             }
 
@@ -4695,15 +4699,6 @@ struct AppDatabase {
     }
 
     // MARK: - Primary / display fields
-
-    // In-memory equivalent of the "primary field" ordering used in SQL
-    // (is_primary DESC, field_display_index ASC, id). The first element of a list
-    // sorted with this is the type's primary/display field.
-    nonisolated static func primaryFieldOrdering(_ a: TypeField, _ b: TypeField) -> Bool {
-        if a.isPrimary != b.isPrimary { return a.isPrimary }
-        if a.fieldDisplayIndex != b.fieldDisplayIndex { return a.fieldDisplayIndex < b.fieldDisplayIndex }
-        return a.id < b.id
-    }
 
     // Persists a new display order for a type's fields. `orderedFieldIDs`
     // must list every field of the type in the desired top-to-bottom order;
