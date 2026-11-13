@@ -2669,7 +2669,13 @@ struct InstanceEditorWindowView: View {
             draft.stickyFieldIDs = try appDatabase.fetchStickyFieldIDs(forTypeID: typeID)
             draft.collapsedFieldIDs = try appDatabase.fetchCollapsedFieldIDs(forTypeID: typeID)
             if didChangeType {
-                draft.resetPersonState()
+                // Between Person and its extensions the drafted relationships
+                // and offices still apply — the instance stays a person.
+                let wasPerson = types.first(where: { $0.id == draft.loadedTypeID })?.isPerson == true
+                let isPerson = types.first(where: { $0.id == typeID })?.isPerson == true
+                if !(wasPerson && isPerson) {
+                    draft.resetPersonState()
+                }
                 let availableQueryTypeIDs = draft.queryTypes.map(\.id)
                 draft.selectedQueryTypeIDs = (try? appDatabase.resolveTypeQueryDefaultSelection(
                     forTypeID: typeID,
@@ -3617,8 +3623,11 @@ struct InstanceEditorWindowView: View {
         let parsedMaxInterval: Int64? = Int64(draft.maxIntervalText)
 
         do {
+            // `typeID` matters for a NEW person: Person itself, or the Person
+            // extension picked in the editor (an existing person keeps theirs).
             let result = try appDatabase.savePersonInstance(
                 instanceID: mode == .edit ? draft.loadedInstanceID : nil,
+                typeID: typeID,
                 fieldValuesByFieldID: draft.fieldValues,
                 queryTypeIDs: draft.selectedQueryTypeIDs,
                 relations: draft.buildPersonRelationsDraft(),

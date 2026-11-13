@@ -343,8 +343,16 @@ struct InstancesPageView: View {
     private func loadTypes() async {
         do {
             let loadedTypes = try appDatabase.fetchTypes()
-            // Pinned types list first; name order within each group.
-            types = loadedTypes.filter(\.isPinned) + loadedTypes.filter { !$0.isPinned }
+            // Pinned types list first; name order within each group. A type's
+            // extensions sit directly underneath it wherever its pin puts it
+            // (an extension has no pin of its own).
+            let extensionsByParentID = Dictionary(
+                grouping: loadedTypes.filter(\.isExtension),
+                by: { $0.parentTypeID ?? 0 }
+            )
+            let ordinaryTypes = loadedTypes.filter { !$0.isExtension }
+            types = (ordinaryTypes.filter(\.isPinned) + ordinaryTypes.filter { !$0.isPinned })
+                .flatMap { [$0] + (extensionsByParentID[$0.id] ?? []) }
             if let selectedTypeID,
                loadedTypes.contains(where: { $0.id == selectedTypeID }) {
                 errorMessage = nil
@@ -714,15 +722,28 @@ private struct InstancesSidebarRowView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            // Same pin as the editor's collection rows: always visible, faint
-            // until pinned.
-            PinToggleButton(color: pinColor, action: onTogglePin)
-                .help(type.isPinned ? "Unpin" : "Pin to the top")
+            if type.isExtension {
+                // A type extension sits under its parent, indented, with no
+                // pin of its own (it follows its parent's) — the arrow takes
+                // the pin's place.
+                Image(systemName: "arrow.turn.down.right")
+                    .font(.caption)
+                    .foregroundStyle(isSelected ? Color.white.opacity(0.7) : Color.secondary)
+                    .frame(width: 20, height: 20)
+                    .padding(.leading, 14)
+            } else {
+                // Same pin as the editor's collection rows: always visible,
+                // faint until pinned.
+                PinToggleButton(color: pinColor, action: onTogglePin)
+                    .help(type.isPinned ? "Unpin" : "Pin to the top")
+            }
 
             Image(systemName: type.kindIcon.name)
                 .foregroundStyle(isSelected ? Color.white : type.kindIcon.color)
 
-            Text(type.name)
+            // Under its parent, an extension goes by its own name.
+            Text(type.ownName)
+                .help(type.name)
                 .foregroundStyle(isSelected ? Color.white : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // While hovered, the part of the name under the buttons is
