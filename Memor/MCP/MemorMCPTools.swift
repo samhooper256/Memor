@@ -395,8 +395,16 @@ enum MemorMCPTools {
         guard let type = try appDatabase.fetchType(typeID: typeID) else {
             throw MemorMCPToolError(message: "Type not found: \(typeID).")
         }
+        // For a type extension both lists carry the inherited entries first.
         let fields = try appDatabase.fetchFields(forTypeID: typeID)
         let queryTypes = try appDatabase.fetchQueryTypes(forTypeID: typeID)
+        let extensionTypeIDs = try appDatabase.fetchTypes().filter { $0.parentTypeID == type.id }.map(\.id)
+        let inheritedCSS: String?
+        if includeCode, let parentTypeID = type.parentTypeID {
+            inheritedCSS = try appDatabase.fetchType(typeID: parentTypeID)?.css
+        } else {
+            inheritedCSS = nil
+        }
         return TypeDetailDTO(
             id: type.id,
             name: type.name,
@@ -406,7 +414,10 @@ enum MemorMCPTools {
             isBoundaryMap: type.name == BOUNDARYMAP_TYPE_NAME,
             isPerson: type.isPerson,
             instanceCount: type.instanceCount,
+            parentTypeID: type.parentTypeID,
+            extensionTypeIDs: extensionTypeIDs.isEmpty ? nil : extensionTypeIDs,
             css: includeCode ? type.css : nil,
+            inheritedCSS: inheritedCSS,
             fields: fields.map { FieldDTO($0) },
             queryTypes: queryTypes.map { QueryTypeDTO($0, includeCode: includeCode) },
             builtinQueryKinds: type.isPerson ? PersonQueryKind.allCases.map(\.rawValue) : nil
@@ -466,10 +477,12 @@ enum MemorMCPTools {
         let created: QueryType
         if let sourceID = try arguments.optionalInt64("copy_from_query_type_id") {
             let source = try requireQueryType(sourceID, appDatabase: appDatabase)
-            guard source.typeID == type.id else {
-                throw MemorMCPToolError(message: "copy_from_query_type_id \(sourceID) belongs to a different type (\(source.typeID)); it must be a query type of type \(type.id).")
+            // The type's own query types, or — for a type extension — one it
+            // inherits from its parent; the copy belongs to `type` either way.
+            guard source.typeID == type.id || source.typeID == type.parentTypeID else {
+                throw MemorMCPToolError(message: "copy_from_query_type_id \(sourceID) belongs to a different type (\(source.typeID)); it must be a query type of type \(type.id)\(type.isExtension ? " or of its parent type" : "").")
             }
-            created = try appDatabase.duplicateQueryType(sourceQueryTypeID: sourceID, name: name)
+            created = try appDatabase.duplicateQueryType(sourceQueryTypeID: sourceID, name: name, intoTypeID: type.id)
         } else {
             created = try appDatabase.createQueryType(forTypeID: type.id, name: name)
         }
@@ -761,13 +774,15 @@ enum MemorMCPTools {
         guard let destType = try appDatabase.fetchType(typeID: destTypeID) else {
             throw MemorMCPToolError(message: "Type not found: \(destTypeID).")
         }
-        if sourceType.isBuiltin {
-            throw MemorMCPToolError(message: sourceType.isPerson
-                ? "Person instances cannot be converted to another type."
-                : "\(sourceType.name) instances cannot be converted to another type.")
+        if sourceType.isMapType {
+            throw MemorMCPToolError(message: "\(sourceType.name) instances cannot be converted to another type.")
         }
-        if destType.isBuiltin && !destType.isPerson {
-            throw MemorMCPToolError(message: "Instances cannot be converted to \(destType.name). Valid destinations are Object types and Person.")
+        if destType.isMapType {
+            throw MemorMCPToolError(message: "Instances cannot be converted to \(destType.name). Valid destinations are Object types, Person, and their extensions.")
+        }
+        // A person stays a person: Person <-> its extensions only.
+        if sourceType.isPerson && !destType.isPerson {
+            throw MemorMCPToolError(message: "\(sourceType.name) instances are people and can only be converted between Person and its extensions, not to \(destType.name).")
         }
 
         let sourceFields = try appDatabase.fetchFields(forTypeID: sourceTypeID)
@@ -2065,13 +2080,20 @@ enum MemorMCPTools {
         - Components are separated by spaces and combined with AND. An empty search matches everything.
         - literal:text — match items with a field containing text (case-insensitive substring). \
         A bare word with no prefix works the same way.
-        - type:name — restrict to items of the named type.
-        - type:ID — restrict to items of the type with this numeric ID, e.g. type:5. \
+        - type:name — restrict to items of the named type AND of its type extensions \
+        (an extension is an extended version of a type, named Parent.name): type:Vocab matches \
+        instances of Vocab and of every Vocab extension. type:Parent.name matches that \
+        extension only, e.g. type:Vocab.Verb.
+        - type:ID — restrict to items of the type with this numeric ID, e.g. type:5 (a parent's ID \
+        covers its extensions too, an extension's ID just that extension). \
         A leading-digit argument is read as an ID; type names can never start with a digit, so this is unambiguous.
         - qt:type:queryType — restrict to the query type named queryType on the given type \
         (instance search: instances of the type with that query type enabled; query search: \
         that query type's queries), e.g. qt:Vocab:ToDefinition. The type may be a name or \
-        numeric ID. Person built-in query names (Mother, Children with, an office's name, \
+        numeric ID. A parent type covers its extensions' instances too (qt:Vocab:ToDefinition \
+        includes that query on Vocab.Verb instances); with an extension as the type, queryType \
+        may be one of the extension's own query types or one it inherits, on that extension's \
+        instances only. Person built-in query names (Mother, Children with, an office's name, \
         All Offices, …) and map Forward/Reverse count as query type names: qt:Person:Mother, \
         "qt:Person:All Offices", qt:PointMap:Forward.
         - collection:name (or col:name) — restrict to items in the named collection.
@@ -2634,12 +2656,12 @@ enum MemorMCPTools {
         return [
             Tool(
                 name: "list_types",
-                description: "List all existing flashcard types (without fields/query types).",
+                description: "List all existing flashcard types (without fields/query types). A type with a `parent_type_id` is a TYPE EXTENSION of that type: its instances have all of the parent's fields and query types plus the extension's own, and its `name` is the canonical \"Parent.name\" (what `type:` / `qt:` search components match). Each parent is listed directly before its extensions. `instance_count` counts instances of exactly that type (a parent's count leaves out its extensions' instances). Creating, renaming and deleting types and extensions is done in the app, not through tools.",
                 inputSchema: .object(["type": .string("object"), "properties": .object([:])])
             ),
             Tool(
                 name: "get_type",
-                description: "Get full details for a type, including its fields and query types. Use this to discover field_ids and query_type_ids before calling create_instance. include_code (default false) also returns the type's `css` and each query type's `question_html` / `answer_html`.",
+                description: "Get full details for a type, including its fields and query types. Use this to discover field_ids and query_type_ids before calling create_instance. include_code (default false) also returns the type's `css` and each query type's `question_html` / `answer_html`. For a TYPE EXTENSION (`parent_type_id` set), `fields` and `query_types` list the inherited (parent's) entries first, then the extension's own — each entry's `type_id` says which type owns it, and all of them are usable on the extension's instances; `css` is the extension's own stylesheet and `inherited_css` the parent's, which is applied before it. For a type that has extensions, `extension_type_ids` lists them.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -2651,7 +2673,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "update_type_css",
-                description: "Replace a type's CSS (the whole stylesheet — read the current text via get_type with include_code first and send back the full edited version). One stylesheet is shared by all of the type's query types; it is injected after the app's global query CSS, so it can override it. Allowed for Object types and Person; the built-in map types (PointMap/BoundaryMap) have no editable CSS. Takes effect immediately everywhere (Study, previews); verify with render_query.",
+                description: "Replace a type's CSS (the whole stylesheet — read the current text via get_type with include_code first and send back the full edited version). One stylesheet is shared by all of the type's query types; it is injected after the app's global query CSS, so it can override it. Allowed for Object types, Person and their extensions; the built-in map types (PointMap/BoundaryMap) have no editable CSS. On a type extension this replaces the extension's OWN stylesheet, which is applied after its parent's (so it overrides the parent's rules on conflict) and only to the extension's instances; a parent's CSS also styles its extensions' instances. Takes effect immediately everywhere (Study, previews); verify with render_query.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -2672,7 +2694,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "create_query_type",
-                description: "Add a query type (a question/answer template studied once per instance that enables it) to an Object type or Person (not the map types). name is trimmed and must be non-empty. By default the HTML is generated like the app's Add button: the question shows the primary field, the answer is `{{#QuestionContent}}`, an `<hr>`, then every other field. copy_from_query_type_id instead copies another query type OF THE SAME TYPE. question_html / answer_html, when given, replace the generated or copied HTML. Template syntax: `{{FieldName}}` inserts a field's value (raw HTML); boolean fields also support `{{Name:bit}}` (1/0) and `{{Name:if_true:if_false}}`; `{{#QuestionContent}}` (answer only) inserts the rendered question; `{{#InstanceID}}` is the instance id and `{{#CollectionIDs}}` a JSON array of its collection ids. On Person query types, the first element with id=\"_offices\" gets its contents replaced by the person's office rows. The new query type is not enabled on any existing instance (use set_queries_enabled or update_instance's query_type_ids); the Add Instance window pre-checks it for new instances. Returns the created query type.",
+                description: "Add a query type (a question/answer template studied once per instance that enables it) to an Object type or Person (not the map types). name is trimmed and must be non-empty. By default the HTML is generated like the app's Add button: the question shows the primary field, the answer is `{{#QuestionContent}}`, an `<hr>`, then every other field. copy_from_query_type_id instead copies another query type OF THE SAME TYPE — or, when type_id is a type extension, one it inherits from its parent (the copy belongs to the extension). A query type added to a type extension is available only to that extension's instances; one added to a parent is inherited by all its extensions. question_html / answer_html, when given, replace the generated or copied HTML. Template syntax: `{{FieldName}}` inserts a field's value (raw HTML); boolean fields also support `{{Name:bit}}` (1/0) and `{{Name:if_true:if_false}}`; `{{#QuestionContent}}` (answer only) inserts the rendered question; `{{#InstanceID}}` is the instance id and `{{#CollectionIDs}}` a JSON array of its collection ids. On Person query types, the first element with id=\"_offices\" gets its contents replaced by the person's office rows. The new query type is not enabled on any existing instance (use set_queries_enabled or update_instance's query_type_ids); the Add Instance window pre-checks it for new instances. Returns the created query type.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -2799,7 +2821,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "change_instance_type",
-                description: "Convert one or more same-typed instances of a regular (user-created) Object type to another Object type or to Person, preserving each instance's ID — the app's \"Change Type\" window as a tool. The source type is inferred from the instances (pass source_type_id to double-check it). Field values migrate per the field mapping (destination field -> source field, by ID and/or by name; ID form wins on overlap); unmapped destination fields are left blank, and Person's Sex field can't be mapped (converted people start as Male). The converted instances get exactly `query_type_ids` enabled with fresh SRS state, except that a destination query type named in copy_data_from (destination query type -> source query type, by ID and/or by name; every named destination query type must also be in `query_type_ids`) copies each instance's SRS data (query_state, last_answered_timestamp, interval, max_interval) from that instance's query for the source query type — instances that don't have the source query type enabled still get a clean new query. Converting to Person creates people with no relationships; built-in relationship queries start disabled. Set remove_from_collections to drop collection memberships (kept by default).",
+                description: "Convert one or more same-typed instances of a regular (user-created) Object type to another Object type or to Person, preserving each instance's ID — the app's \"Change Type\" window as a tool. The source type is inferred from the instances (pass source_type_id to double-check it). Field values migrate per the field mapping (destination field -> source field, by ID and/or by name; ID form wins on overlap); unmapped destination fields are left blank, and Person's Sex field can't be mapped (converted people start as Male). The converted instances get exactly `query_type_ids` enabled with fresh SRS state, except that a destination query type named in copy_data_from (destination query type -> source query type, by ID and/or by name; every named destination query type must also be in `query_type_ids`) copies each instance's SRS data (query_state, last_answered_timestamp, interval, max_interval) from that instance's query for the source query type — instances that don't have the source query type enabled still get a clean new query. Converting to Person creates people with no relationships; built-in relationship queries start disabled. Type extensions work on either side (their fields and query types are the inherited ones plus their own — see get_type). A conversion WITHIN A FAMILY (between a type and one of its extensions, or two extensions of one type — the only conversions allowed for a person: Person <-> its extensions) keeps the instance as it is where the two types overlap: the shared (parent's) fields keep their values whatever the field mapping says, and the shared (parent's) query types stay enabled or disabled per instance with their SRS data, whatever `query_type_ids` says; only the destination's own fields are mapped and only its own query types are governed by `query_type_ids`, the source's own field values are discarded, and a person's relationships, offices and built-in queries are untouched. Set remove_from_collections to drop collection memberships (kept by default).",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3524,8 +3546,12 @@ private struct TypeSummaryDTO: Encodable {
     let isBuiltin: Bool
     let isPointMap: Bool
     let isBoundaryMap: Bool
+    // True for the Person type AND its extensions (their instances are people).
     let isPerson: Bool
     let instanceCount: Int
+    // Set for a type extension: the type it extends. `name` is then the
+    // canonical "Parent.name".
+    let parentTypeID: Int64?
 
     init(_ type: FlashcardType) {
         id = type.id
@@ -3536,11 +3562,15 @@ private struct TypeSummaryDTO: Encodable {
         isBoundaryMap = type.name == BOUNDARYMAP_TYPE_NAME
         isPerson = type.isPerson
         instanceCount = type.instanceCount
+        parentTypeID = type.parentTypeID
     }
 }
 
 private struct FieldDTO: Encodable {
     let id: Int64
+    // The type that owns the field — the parent, for a field a type
+    // extension inherits.
+    let typeID: Int64
     let name: String
     let fieldDisplayIndex: Int
     let fieldType: String
@@ -3548,6 +3578,7 @@ private struct FieldDTO: Encodable {
 
     init(_ field: TypeField) {
         id = field.id
+        typeID = field.typeID
         name = field.name
         fieldDisplayIndex = field.fieldDisplayIndex
         fieldType = field.fieldType.rawValue
@@ -3557,6 +3588,9 @@ private struct FieldDTO: Encodable {
 
 private struct QueryTypeDTO: Encodable {
     let id: Int64
+    // The type that owns the query type — the parent, for one a type
+    // extension inherits.
+    let typeID: Int64
     let name: String
     // Only with get_type's include_code.
     let questionHTML: String?
@@ -3564,6 +3598,7 @@ private struct QueryTypeDTO: Encodable {
 
     init(_ queryType: QueryType, includeCode: Bool = false) {
         id = queryType.id
+        typeID = queryType.typeID
         name = queryType.name
         questionHTML = includeCode ? queryType.questionHTML : nil
         answerHTML = includeCode ? queryType.answerHTML : nil
@@ -3594,13 +3629,22 @@ private struct TypeDetailDTO: Encodable {
     let isBuiltin: Bool
     let isPointMap: Bool
     let isBoundaryMap: Bool
+    // True for the Person type AND its extensions (their instances are people).
     let isPerson: Bool
     let instanceCount: Int
-    // Only with include_code: the type's CSS, shared by all its query types.
+    // Set for a type extension: the type it extends.
+    let parentTypeID: Int64?
+    // A type's extensions, by id (omitted when it has none).
+    let extensionTypeIDs: [Int64]?
+    // Only with include_code: the type's OWN CSS, shared by all its query types.
     let css: String?
+    // Only with include_code, type extensions only: the parent's CSS, which
+    // an extension's instances get BEFORE `css`.
+    let inheritedCSS: String?
+    // For a type extension: the inherited (parent's) entries first, then its own.
     let fields: [FieldDTO]
     let queryTypes: [QueryTypeDTO]
-    // Person only: the built-in query kinds (enabled per instance).
+    // Person and its extensions: the built-in query kinds (enabled per instance).
     let builtinQueryKinds: [String]?
 }
 
