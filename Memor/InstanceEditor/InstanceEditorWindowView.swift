@@ -2109,10 +2109,15 @@ struct InstanceEditorWindowView: View {
     }
 
     // The checklist's display order — also the order the keyboard highlight
-    // walks through.
+    // walks through: by id, and for an instance of a type extension the
+    // inherited (parent's) query types first, then the extension's own.
     private var displayedQueryTypes: [QueryType] {
-        draft.queryTypes.sorted { lhs, rhs in
-            lhs.id < rhs.id
+        let selectedTypeID = draft.selectedTypeID
+        return draft.queryTypes.sorted { lhs, rhs in
+            let lhsIsOwn = lhs.typeID == selectedTypeID
+            let rhsIsOwn = rhs.typeID == selectedTypeID
+            if lhsIsOwn != rhsIsOwn { return !lhsIsOwn }
+            return lhs.id < rhs.id
         }
     }
 
