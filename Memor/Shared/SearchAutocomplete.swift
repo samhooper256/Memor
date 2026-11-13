@@ -65,9 +65,10 @@ struct SearchAutocompleteProvider {
     }
 
     /// Everything `qt:` accepts after the type (see the parser's `.queryType`
-    /// handling): the type's query types; for Person also the built-in kinds
-    /// and every office (per-office queries); for the map types
-    /// Forward/Reverse. The type argument may be a name (NOCASE) or an id. An
+    /// handling): the type's query types (a type extension's inherited ones
+    /// included); for Person and its extensions also the built-in kinds and
+    /// every office (per-office queries); for the map types Forward/Reverse.
+    /// The type argument may be a (canonical) name (NOCASE) or an id. An
     /// unknown type offers nothing.
     private func queryTypeNameCandidates(typeArgument: String) -> [SearchAutocompleteCandidate] {
         let types = (try? appDatabase.fetchTypes()) ?? []
@@ -84,7 +85,7 @@ struct SearchAutocompleteProvider {
             names = ["Forward", "Reverse"]
         } else {
             names = ((try? appDatabase.fetchQueryTypes(forTypeID: type.id)) ?? []).map(\.name)
-            if type.isBuiltin && type.name == PERSON_TYPE_NAME {
+            if type.isPerson {
                 names += PersonQueryKind.allCases.map(\.displayName)
                 names += ((try? appDatabase.fetchOffices()) ?? []).map(\.name)
             }

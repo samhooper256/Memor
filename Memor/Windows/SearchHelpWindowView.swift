@@ -44,15 +44,15 @@ private let sharedSearchHelpComponents: [SearchHelpComponent] = [
     ),
     SearchHelpComponent(
         segments: [("type:", searchOperatorColor), ("name", nil)],
-        description: "Restrict to items of the named type."
+        description: "Restrict to items of the named type—and of its extensions: type:Vocab also matches Vocab.Verb. Name an extension in full, as type:Vocab.Verb, to match only that extension."
     ),
     SearchHelpComponent(
         segments: [("type:", searchOperatorColor), ("ID", nil)],
-        description: "Restrict to items of the type with this numeric ID, e.g. type:5. (Type names can't start with a digit, so this is unambiguous.)"
+        description: "Restrict to items of the type with this numeric ID, e.g. type:5. A type's ID covers its extensions too; an extension's ID covers only that extension. (Type names can't start with a digit, so this is unambiguous.)"
     ),
     SearchHelpComponent(
         segments: [("qt:", searchOperatorColor), ("type:query", nil)],
-        description: "Restrict to the named query type on the named type, e.g. qt:Vocab:ToDefinition. In instance search this matches instances of the type with that query type enabled; in query search, that query type's queries. The type may be a name or numeric ID. Person built-in query names (Mother, Children with, an office's name, All Offices, …) and map Forward/Reverse count as query type names."
+        description: "Restrict to the named query type on the named type, e.g. qt:Vocab:ToDefinition. In instance search this matches instances of the type with that query type enabled; in query search, that query type's queries. The type may be a name or numeric ID, and covers its extensions like type: does—name an extension (qt:Vocab.Verb:ToDefinition) to stay within it. Person built-in query names (Mother, Children with, an office's name, All Offices, …) and map Forward/Reverse count as query type names."
     ),
     SearchHelpComponent(
         segments: [("collection:", searchOperatorColor), ("name", nil)],
