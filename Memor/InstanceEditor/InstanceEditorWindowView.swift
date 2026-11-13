@@ -84,8 +84,14 @@ struct InstanceEditorWindowView: View {
     @State private var boundaryMapRenameTarget: BoundaryMapEntryRef?
     @StateObject private var pointMapPointController = AddPointPopupController()
     /// This editor's NSWindow (from the HostWindowReader in the background),
-    /// for presenting the auto-opened Edit Point popup from it once it is key.
+    /// for presenting the auto-opened Edit Point popup from it once it is key
+    /// — and for closing the Edit window (see requestClose / closeAfterCommit).
     @State private var hostWindow: NSWindow?
+    /// Edit mode: what a save would have written when the instance was loaded
+    /// (nil while nothing is loaded, and once the edit is committed). The
+    /// live draft is compared against it to warn before unsaved changes are
+    /// closed away — see hasUnsavedEdits.
+    @State private var editBaseline: InstanceEditorSaveState?
     /// The point whose Edit Point popup an open request asked for
     /// (`requestedAutoEditPointID`), parked until the window is key — see
     /// presentPendingAutoEditPointIfReady.
@@ -191,7 +197,91 @@ struct InstanceEditorWindowView: View {
             movePointsPickerController.close()
             return
         }
-        dismiss()
+        requestClose()
+    }
+
+    // MARK: - Closing with unsaved edits (Edit mode)
+
+    /// Whether the Edit window holds changes a close would lose: the draft
+    /// no longer saves to what it did when the instance was loaded. Always
+    /// false in Add mode, whose drafts survive the window (the tab bar has
+    /// its own discard prompt).
+    private var hasUnsavedEdits: Bool {
+        guard mode == .edit, let editBaseline else { return false }
+        return draft.saveState != editBaseline
+    }
+
+    /// Escape. With unsaved edits the Edit window closes the way its close
+    /// button does — through performClose, the path the "Discard unsaved
+    /// changes?" dialog (dismissalConfirmationDialog, on the body) hangs on —
+    /// so the key asks exactly as the button and ⌘W do. Otherwise it is the
+    /// plain dismiss it always was.
+    private func requestClose() {
+        if hasUnsavedEdits, let hostWindow {
+            hostWindow.performClose(nil)
+        } else {
+            dismiss()
+        }
+    }
+
+    /// Closes the Edit window once its edit is committed — saved, or the
+    /// instance deleted. Nothing is unsaved any more, so this close must not
+    /// ask: the baseline is dropped, and the window is closed directly, since
+    /// NSWindow.close() never consults the close confirmation (a dismiss
+    /// issued in the same turn as the state change could still be judged by
+    /// the previous render's "has unsaved changes").
+    private func closeAfterCommit() {
+        editBaseline = nil
+        if let hostWindow {
+            hostWindow.close()
+        } else {
+            dismiss()
+        }
+    }
+
+    /// Edit mode's baseline, taken once an instance is loaded (and the
+    /// draft's type flags are in sync — saveState reads them).
+    private func captureEditBaseline() {
+        guard mode == .edit else { return }
+        editBaseline = draft.loadedInstanceID == nil ? nil : draft.saveState
+    }
+
+    /// An open request arrived while this Edit window is already up (a
+    /// double-click in Search, Edit Instance in Study or a preview). Loading
+    /// it replaces the draft, so unsaved edits are protected first: a request
+    /// for the instance ALREADY being edited keeps the edits as they are (the
+    /// window just comes forward), and a request for another instance asks
+    /// before discarding them — Cancel leaves the current edit in place.
+    @MainActor
+    private func handleEditOpenRequest() async {
+        if hasUnsavedEdits {
+            if requestedInstanceID == draft.loadedInstanceID {
+                // Still honor a request to open one of its points' popup.
+                if let autoEditPointID = requestedAutoEditPointID,
+                   draft.pointMapExistingPoints.contains(where: { $0.id == autoEditPointID }) {
+                    pendingAutoEditPointRef = .existing(autoEditPointID)
+                    presentPendingAutoEditPointIfReady()
+                }
+                return
+            }
+            guard confirmDiscardingUnsavedEditsForRetarget() else { return }
+        }
+        await loadInitialData()
+    }
+
+    /// Asks whether the unsaved edits may be thrown away so another instance
+    /// can load into this window. Return keeps editing.
+    private func confirmDiscardingUnsavedEditsForRetarget() -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Discard unsaved changes?"
+        alert.informativeText = "The instance open in the Edit Instance window has changes that haven't been saved. Opening another instance in it discards them."
+        // Return keeps editing (the safe choice); NSAlert also maps Escape to
+        // a button titled "Cancel".
+        alert.addButton(withTitle: "Cancel")
+        let discardButton = alert.addButton(withTitle: "Discard Changes")
+        discardButton.hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
     }
 
     private var keyCommandHandler: some View {
@@ -274,6 +364,32 @@ struct InstanceEditorWindowView: View {
                 onWindowDidBecomeKey: { presentPendingAutoEditPointIfReady() }
             )
         }
+        // Closing the Edit window with unsaved changes asks first — its close
+        // button, ⌘W and the Window menu, and Escape (which requestClose
+        // routes through the same close). The cancel action keeps the window
+        // open and is the default (Return), so a stray key never discards.
+        // Never presented in Add mode: hasUnsavedEdits is false there.
+        .dismissalConfirmationDialog(
+            Text("Discard unsaved changes?"),
+            shouldPresent: hasUnsavedEdits
+        ) {
+            Button("Discard Changes", role: .destructive) {}
+            Button("Keep Editing", role: .cancel) {}
+                .keyboardShortcut(.defaultAction)
+        } message: {
+            Text("This instance has changes that haven't been saved. Closing the window discards them.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            // The Edit window is closing — after the prompt above, if there
+            // was one — so whatever was unsaved is gone. A Window scene's
+            // content stays mounted while closed, abandoned draft and all:
+            // forget the baseline, or the next open request would find
+            // "unsaved edits" in it and keep or ask about them.
+            guard mode == .edit,
+                  let closingWindow = notification.object as? NSWindow,
+                  closingWindow === hostWindow else { return }
+            editBaseline = nil
+        }
         .task {
             await loadInitialData()
         }
@@ -301,7 +417,7 @@ struct InstanceEditorWindowView: View {
             // mode passes the stable draft ID, so this never fires there.
             guard mode == .edit else { return }
             Task<Void, Never> {
-                await loadInitialData()
+                await handleEditOpenRequest()
             }
         }
         .onExitCommand {
@@ -1287,6 +1403,9 @@ struct InstanceEditorWindowView: View {
             let newLocalIDs = Set(newEntries.map(\.localID))
             draft.pointMapExistingPoints.removeAll { existingIDs.contains($0.id) }
             draft.pointMapNewPoints.removeAll { newLocalIDs.contains($0.localID) }
+            // The move is already written, so the moved points leaving the
+            // draft is not an unsaved change: they leave the baseline too.
+            editBaseline?.pointMap?.existingPoints.removeAll { existingIDs.contains($0.id) }
             pointMapListSelection.subtract(
                 existingIDs.map(PointMapEntryRef.existing) + newLocalIDs.map(PointMapEntryRef.new)
             )
@@ -2559,6 +2678,9 @@ struct InstanceEditorWindowView: View {
                 await applyRequestedTypeSelection()
             }
             syncDraftTypeFlags()
+            // Edit mode: from here on, a draft that would save differently
+            // has unsaved changes.
+            captureEditBaseline()
         } catch {
             showToast(message: "Failed to load types.", style: .error)
             types = []
@@ -2757,6 +2879,9 @@ struct InstanceEditorWindowView: View {
         focusController.endEditing()
         // A new load supersedes any parked Edit Point request.
         pendingAutoEditPointRef = nil
+        // No baseline while the draft is being repointed (loadInitialData
+        // takes the new one once the load and the type flags are done).
+        editBaseline = nil
         do {
             if let pointMap = try appDatabase.fetchPointMapInstance(instanceID: instanceID),
                let pointMapTypeID = types.first(where: { $0.isBuiltin && $0.name == POINTMAP_TYPE_NAME })?.id {
@@ -2942,7 +3067,7 @@ struct InstanceEditorWindowView: View {
                     maxInterval: parsedMaxInterval
                 )
                 onEditSaved?()
-                dismiss()
+                closeAfterCommit()
             }
         } catch {
             switch mode {
@@ -3032,7 +3157,7 @@ struct InstanceEditorWindowView: View {
                     collectionIDs: draft.selectedCollectionIDs
                 )
                 onEditSaved?()
-                dismiss()
+                closeAfterCommit()
             }
         } catch {
             switch mode {
@@ -3116,7 +3241,7 @@ struct InstanceEditorWindowView: View {
                     collectionIDs: draft.selectedCollectionIDs
                 )
                 onEditSaved?()
-                dismiss()
+                closeAfterCommit()
             }
         } catch {
             switch mode {
@@ -3440,8 +3565,11 @@ struct InstanceEditorWindowView: View {
             // Close the entire Edit Instance window. Deferred to the next runloop tick so
             // the confirmation alert finishes tearing down first — dismissing the window
             // while its alert is still the active modal would otherwise be dropped.
+            // The instance is gone, so its unsaved edits are moot: the
+            // baseline is dropped now and the close never asks about them.
+            editBaseline = nil
             DispatchQueue.main.async {
-                dismiss()
+                closeAfterCommit()
             }
         } catch {
             showToast(message: "Failed to delete instance.", style: .error)
@@ -3696,13 +3824,22 @@ struct InstanceEditorWindowView: View {
                     if let refreshed = try? appDatabase.fetchPersonEditorData(instanceID: result.instanceID) {
                         applyPersonEditorData(refreshed)
                     }
+                    // Everything is saved: the refreshed draft is the new
+                    // baseline, so closing the window by hand during the
+                    // toast doesn't ask about changes that no longer exist.
+                    captureEditBaseline()
                     // Leave the toast on screen long enough to read the count.
                     showToast(message: "Changes saved.\(resetSuffix)", style: .success)
+                    let savedInstanceID = result.instanceID
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
-                        dismiss()
+                        // Only this edit's window: if it was closed and
+                        // another instance opened in it meanwhile, that edit
+                        // must not be closed (unasked) from under the user.
+                        guard draft.loadedInstanceID == savedInstanceID else { return }
+                        closeAfterCommit()
                     }
                 } else {
-                    dismiss()
+                    closeAfterCommit()
                 }
             }
         } catch let error as PersonSaveError {

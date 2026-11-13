@@ -3,16 +3,18 @@
 //  Memor
 //
 //  The app delegate's quit confirmation. Add Instance tabs are in-memory
-//  drafts and the Edit Instance window has no autosave or modified-tracking,
-//  so ⌘Q used to end the process with them, silently. (2026-11-01: an
-//  accidental ⌘Q — aimed at ⌘W to close the Search window — took an
-//  in-progress Person edit with it. The unified log showed AppKit's
-//  performKeyEquivalent: → sendAction: → terminate: and a clean exit 0, which
-//  looked exactly like a crash to the user; a normal exit writes no crash
-//  report, so there was nothing in DiagnosticReports.) Quitting now asks
-//  first while any Add tab is dirty or the Edit Instance window is open —
-//  open, not modified: Edit mode keeps no baseline, so that half of the check
-//  is deliberately conservative.
+//  drafts and the Edit Instance window has no autosave, so ⌘Q used to end
+//  the process with them, silently. (2026-11-01: an accidental ⌘Q — aimed at
+//  ⌘W to close the Search window — took an in-progress Person edit with it.
+//  The unified log showed AppKit's performKeyEquivalent: → sendAction: →
+//  terminate: and a clean exit 0, which looked exactly like a crash to the
+//  user; a normal exit writes no crash report, so there was nothing in
+//  DiagnosticReports.) Quitting now asks first while any Add tab is dirty or
+//  the Edit Instance window is open — open, not modified. The editor does
+//  track unsaved edits now, for its own close warning
+//  (InstanceEditorWindowView.hasUnsavedEdits), but this half of the check
+//  deliberately stays conservative: it is the last line of defense, and
+//  "open" cannot have a false negative.
 //
 
 import AppKit

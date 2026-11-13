@@ -67,6 +67,88 @@ struct PersonOfficeDraftEntry: Identifiable, Hashable {
     var officeQueryPriority = QUERY_PRIORITY_DEFAULT
 }
 
+/// What saving an editor draft would write, as one comparable value. Edit
+/// mode captures it once the instance has loaded and compares the live draft
+/// against it to tell whether closing would lose anything
+/// (`InstanceEditorWindowView.hasUnsavedEdits`).
+///
+/// It holds exactly the save payloads' inputs. Deliberately NOT here: display
+/// copies (boundary, person and office names), SRS intervals, and view state
+/// (sort modes, the map camera, sticky/collapsed fields) — so an action that
+/// writes through at once (a boundary rename, a due-date reset, a sticky pin)
+/// or panning a map never reads as an unsaved change. **A new save input
+/// belongs here too**, or closing will silently drop edits to it.
+struct InstanceEditorSaveState: Equatable {
+    /// A saved PointMap point as the save writes it (no SRS intervals).
+    struct ExistingPoint: Equatable {
+        let id: Int64
+        let name: String
+        let latitude: Double
+        let longitude: Double
+        let forwardEnabled: Bool
+        let reverseEnabled: Bool
+        let forwardPriority: Int
+        let reversePriority: Int
+        let hint: String
+    }
+
+    /// A BoundaryMap attachment's directions as the save writes them. `id`
+    /// is the attachment row for a saved one, the boundary for a new one;
+    /// the display name is left out.
+    struct Attachment: Equatable {
+        let id: Int64
+        let forwardEnabled: Bool
+        let reverseEnabled: Bool
+        let forwardPriority: Int
+        let reversePriority: Int
+    }
+
+    struct PointMap: Equatable {
+        var title = ""
+        var description = ""
+        /// Checked = the save replaces the default viewport with the current
+        /// one, so the box alone counts as a change (the camera itself moves
+        /// freely and is not compared).
+        var appliesCurrentViewport = false
+        var showAllPointsInQuestion = true
+        var pointSize: PointMapPointSize = .medium
+        var existingPoints: [ExistingPoint] = []
+        var newPoints: [PointMapPointDraftEntry] = []
+        var boundaryIDs: Set<Int64> = []
+    }
+
+    struct BoundaryMap: Equatable {
+        var title = ""
+        var description = ""
+        var appliesCurrentViewport = false
+        var showAllBoundariesInQuestion = true
+        /// The saved attachments that remain (deleted ones left out).
+        var keptAttachments: [Attachment] = []
+        var newAttachments: [Attachment] = []
+    }
+
+    // Every kind of instance.
+    var instancePriority = QUERY_PRIORITY_DEFAULT
+    var collectionIDs: Set<Int64> = []
+
+    // Object types and Person.
+    /// By field id, normalized as saving stores them.
+    var fieldValues: [Int64: String] = [:]
+    var queryTypeIDs: Set<Int64> = []
+    /// The checked query types' own priorities.
+    var queryPriorities: [Int64: Int] = [:]
+    var maxInterval: Int64?
+
+    // Person (and its extensions).
+    var personRelations: PersonRelationsDraft?
+    var personEnabledQueryKinds: Set<PersonQueryKind> = []
+    /// The enabled standalone kinds' own priorities.
+    var personQueryPriorities: [PersonQueryKind: Int] = [:]
+
+    var pointMap: PointMap?
+    var boundaryMap: BoundaryMap?
+}
+
 final class InstanceEditorDraft: ObservableObject, Identifiable {
     let id = UUID()
 
@@ -276,6 +358,94 @@ final class InstanceEditorDraft: ObservableObject, Identifiable {
         boundaryMapPickerState.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
+    }
+
+    /// What saving this draft right now would write (see
+    /// InstanceEditorSaveState). Mirrors the editor's submit paths — the
+    /// PointMap, BoundaryMap, Person and plain ones — field for field; relies
+    /// on the mirrored `selectedTypeIs…` flags being in sync.
+    var saveState: InstanceEditorSaveState {
+        var state = InstanceEditorSaveState()
+        state.instancePriority = instancePriority
+        state.collectionIDs = selectedCollectionIDs
+
+        if selectedTypeIsPointMap {
+            state.pointMap = InstanceEditorSaveState.PointMap(
+                title: pointMapTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+                description: pointMapDescription,
+                appliesCurrentViewport: pointMapApplyCurrentViewport,
+                showAllPointsInQuestion: pointMapShowAllPointsInQuestion,
+                pointSize: pointMapPointSize,
+                existingPoints: pointMapExistingPoints.map { point in
+                    InstanceEditorSaveState.ExistingPoint(
+                        id: point.id,
+                        name: point.name,
+                        latitude: point.latitude,
+                        longitude: point.longitude,
+                        forwardEnabled: point.forwardEnabled,
+                        reverseEnabled: point.reverseEnabled,
+                        forwardPriority: point.forwardPriority,
+                        reversePriority: point.reversePriority,
+                        hint: point.hint
+                    )
+                },
+                newPoints: pointMapNewPoints,
+                boundaryIDs: boundaryPickerState.selectedIDs
+            )
+            return state
+        }
+
+        if selectedTypeIsBoundaryMap {
+            state.boundaryMap = InstanceEditorSaveState.BoundaryMap(
+                title: boundaryMapTitle.trimmingCharacters(in: .whitespacesAndNewlines),
+                description: boundaryMapDescription,
+                appliesCurrentViewport: boundaryMapApplyCurrentViewport,
+                showAllBoundariesInQuestion: boundaryMapShowAllBoundariesInQuestion,
+                keptAttachments: boundaryMapExistingAttachments
+                    .filter { !boundaryMapDeletedExistingIDs.contains($0.id) }
+                    .map { attached in
+                        InstanceEditorSaveState.Attachment(
+                            id: attached.id,
+                            forwardEnabled: attached.forwardEnabled,
+                            reverseEnabled: attached.reverseEnabled,
+                            forwardPriority: attached.forwardPriority,
+                            reversePriority: attached.reversePriority
+                        )
+                    },
+                newAttachments: boundaryMapNewAttachments.map { attachment in
+                    InstanceEditorSaveState.Attachment(
+                        id: attachment.boundaryID,
+                        forwardEnabled: attachment.forwardEnabled,
+                        reverseEnabled: attachment.reverseEnabled,
+                        forwardPriority: attachment.forwardPriority,
+                        reversePriority: attachment.reversePriority
+                    )
+                }
+            )
+            return state
+        }
+
+        state.fieldValues = Dictionary(
+            fields.map { field in
+                (field.id, AppDatabase.normalizedFieldValue(fieldValues[field.id] ?? "", kind: field.fieldType))
+            },
+            uniquingKeysWith: { _, last in last }
+        )
+        state.queryTypeIDs = selectedQueryTypeIDs
+        state.queryPriorities = Dictionary(
+            selectedQueryTypeIDs.map { ($0, queryPrioritiesByQueryTypeID[$0] ?? QUERY_PRIORITY_DEFAULT) },
+            uniquingKeysWith: { _, last in last }
+        )
+        state.maxInterval = Int64(maxIntervalText)
+        if selectedTypeIsPerson {
+            state.personRelations = buildPersonRelationsDraft()
+            state.personEnabledQueryKinds = personEnabledQueryKinds
+            state.personQueryPriorities = Dictionary(
+                personEnabledQueryKinds.map { ($0, personQueryPrioritiesByKind[$0] ?? QUERY_PRIORITY_DEFAULT) },
+                uniquingKeysWith: { _, last in last }
+            )
+        }
+        return state
     }
 
     /// Whether closing this draft would lose data the user typed (add-mode
