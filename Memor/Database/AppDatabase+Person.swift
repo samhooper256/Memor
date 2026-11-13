@@ -1606,13 +1606,16 @@ extension AppDatabase {
 
         if !instanceRefs.isEmpty {
             let idList = Set(instanceRefs).map(String.init).joined(separator: ", ")
+            // A person is an instance of Person OR of one of its extensions
+            // (the pickers offer both — they scan the whole Person table).
             let nonPersonCount = try Int.fetchOne(
                 db,
                 sql: """
                     SELECT COUNT(*) FROM instance_id_type_id
-                    WHERE instance_id IN (\(idList)) AND type_id != ?
+                    WHERE instance_id IN (\(idList))
+                        AND type_id NOT IN (SELECT id FROM "type" WHERE id = ? OR parent_type_id = ?)
                     """,
-                arguments: [personTypeID]
+                arguments: [personTypeID, personTypeID]
             ) ?? 0
             let foundCount = try Int.fetchOne(
                 db,
