@@ -189,6 +189,46 @@ extension AppDatabase {
             }
             throw DatabaseError(message: "A type named \"\(trimmedName)\" already exists.")
         }
+
+        // Canonical names must stay unique too. New names can't contain a
+        // period, but an ordinary type created before that rule may be named
+        // like an extension ("Vocab.Verb") — and `type:` would then match
+        // both. So an extension's canonical name may not equal an ordinary
+        // type's name, whether the extension is being named or its parent
+        // renamed.
+        let clashingTypeName: String?
+        if let parentTypeID {
+            clashingTypeName = try String.fetchOne(
+                db,
+                sql: """
+                    SELECT legacy.name
+                    FROM "type" AS legacy
+                    JOIN "type" AS parent ON parent.id = ?
+                    WHERE legacy.parent_type_id IS NULL
+                        AND legacy.name = (parent.name || '\(TYPE_EXTENSION_NAME_SEPARATOR)' || ?) COLLATE NOCASE
+                    LIMIT 1
+                    """,
+                arguments: [parentTypeID, trimmedName]
+            )
+        } else if let excludingTypeID {
+            clashingTypeName = try String.fetchOne(
+                db,
+                sql: """
+                    SELECT legacy.name
+                    FROM "type" AS legacy
+                    JOIN "type" AS extension ON extension.parent_type_id = ?
+                    WHERE legacy.parent_type_id IS NULL
+                        AND legacy.name = (? || '\(TYPE_EXTENSION_NAME_SEPARATOR)' || extension.name) COLLATE NOCASE
+                    LIMIT 1
+                    """,
+                arguments: [excludingTypeID, trimmedName]
+            )
+        } else {
+            clashingTypeName = nil
+        }
+        if let clashingTypeName {
+            throw DatabaseError(message: "A type named \"\(clashingTypeName)\" already exists.")
+        }
         return trimmedName
     }
 
