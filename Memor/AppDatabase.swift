@@ -11,18 +11,39 @@ import GRDB
 struct AppDatabase {
     nonisolated private struct InstanceSearchTypeFieldInfo: FetchableRecord, Decodable {
         let typeID: Int64
-        let typeName: String
         let fieldIndex: Int
         let fieldDisplayIndex: Int
         // Its one SELECT projects COALESCE(field.is_primary, 0).
         let isPrimary: Bool
     }
 
+    /// One scan target of the search / stack / study surfaces: a type that
+    /// has fields (every type but the two map types), type extensions
+    /// included — each extension is its own target, so its instances and
+    /// queries list under its canonical name.
     nonisolated struct InstanceSearchTypeInfo {
         let typeID: Int64
+        /// The canonical name ("Parent.name" for an extension).
         let typeName: String
+        /// The display column — the PARENT's display field for an extension.
         let displayFieldIndex: Int
+        /// Every field column an instance of the type has: the inherited
+        /// fields' and its own.
         let allFieldIndices: [Int]
+        /// Root first: the type itself, or `[parent, itself]` for an
+        /// extension. `type:` / `qt:` match any entry, so `type:Parent`
+        /// matches the parent's extensions too.
+        let lineage: [TypeLineageEntry]
+        /// A SQL table expression yielding exactly this type's instance rows
+        /// — use it wherever the type's table is scanned (`FROM … AS alias`):
+        /// the plain "type{N}" table for a type with no relatives, else the
+        /// family's shared table filtered to this type's instances.
+        let tableSource: String
+        /// The built-in Person type or an extension of it.
+        let isPerson: Bool
+
+        /// The family's root — the type whose table holds the instances.
+        var rootTypeID: Int64 { lineage[0].typeID }
     }
 
     private struct InstanceSearchQuery {
@@ -415,24 +436,36 @@ struct AppDatabase {
     /// The FlashcardType projection (with each type's instance count), up to
     /// its FROM/JOIN; a caller adds WHERE, then `flashcardTypeGroupBySQL`,
     /// then its ordering.
+    ///
+    /// `name` is the CANONICAL name — "Parent.name" for a type extension —
+    /// and `isPerson` covers the built-in Person type and its extensions.
     private static let flashcardTypeSelectSQL = """
         SELECT
             "type".id,
-            "type".name,
+            \(canonicalTypeNameSQL) AS name,
             COALESCE("type".description, '') AS description,
-            "type".css,
+            COALESCE("type".css, '') AS css,
             CASE WHEN COALESCE("type".is_builtin, 0) = 0 THEN 0 ELSE 1 END AS isBuiltin,
             CASE WHEN COALESCE("type".is_pinned, 0) = 0 THEN 0 ELSE 1 END AS isPinned,
+            "type".parent_type_id AS parentTypeID,
+            CASE WHEN parent_type.id IS NULL THEN NULL ELSE "type".name END AS extensionName,
+            CASE WHEN COALESCE(parent_type.is_builtin, "type".is_builtin, 0) != 0
+                    AND COALESCE(parent_type.name, "type".name) = '\(PERSON_TYPE_NAME)'
+                THEN 1 ELSE 0 END AS isPerson,
             COUNT(instance_id_type_id.instance_id) AS instanceCount
         FROM "type"
+        LEFT JOIN "type" AS parent_type
+            ON parent_type.id = "type".parent_type_id
         LEFT JOIN instance_id_type_id
             ON instance_id_type_id.type_id = "type".id
         """
 
     private static let flashcardTypeGroupBySQL = """
-        GROUP BY "type".id, "type".name, "type".description, "type".css, "type".is_builtin, "type".is_pinned
+        GROUP BY "type".id
         """
 
+    /// Every type, each parent directly followed by its extensions: parents
+    /// by name, a parent's extensions by name.
     func fetchTypes() throws -> [FlashcardType] {
         try dbQueue.read { db in
             try FlashcardType.fetchAll(
@@ -440,12 +473,19 @@ struct AppDatabase {
                 sql: """
                     \(Self.flashcardTypeSelectSQL)
                     \(Self.flashcardTypeGroupBySQL)
-                    ORDER BY name COLLATE NOCASE, id
+                    ORDER BY
+                        COALESCE(parent_type.name, "type".name) COLLATE NOCASE,
+                        COALESCE(parent_type.id, "type".id),
+                        parent_type.id IS NOT NULL,
+                        "type".name COLLATE NOCASE,
+                        "type".id
                     """
             )
         }
     }
 
+    /// Every type, each parent directly followed by its extensions: parents
+    /// by id, a parent's extensions by id.
     func fetchTypesOrderedByID() throws -> [FlashcardType] {
         try dbQueue.read { db in
             try FlashcardType.fetchAll(
@@ -453,7 +493,7 @@ struct AppDatabase {
                 sql: """
                     \(Self.flashcardTypeSelectSQL)
                     \(Self.flashcardTypeGroupBySQL)
-                    ORDER BY id
+                    ORDER BY COALESCE(parent_type.id, "type".id), parent_type.id IS NOT NULL, "type".id
                     """
             )
         }
@@ -461,16 +501,20 @@ struct AppDatabase {
 
     func fetchType(typeID: Int64) throws -> FlashcardType? {
         try dbQueue.read { db in
-            try FlashcardType.fetchOne(
-                db,
-                sql: """
-                    \(Self.flashcardTypeSelectSQL)
-                    WHERE "type".id = ?
-                    \(Self.flashcardTypeGroupBySQL)
-                    """,
-                arguments: [typeID]
-            )
+            try Self.fetchType(db: db, typeID: typeID)
         }
+    }
+
+    static func fetchType(db: Database, typeID: Int64) throws -> FlashcardType? {
+        try FlashcardType.fetchOne(
+            db,
+            sql: """
+                \(flashcardTypeSelectSQL)
+                WHERE "type".id = ?
+                \(flashcardTypeGroupBySQL)
+                """,
+            arguments: [typeID]
+        )
     }
 
     func fetchTypeID(instanceID: Int64) throws -> Int64? {
@@ -996,28 +1040,33 @@ struct AppDatabase {
 
     func fetchCollectionInstances(collectionID: Int64) throws -> [CollectionInstanceSummary] {
         try dbQueue.read { db in
+            // One row per type FAMILY with a member in the collection: a
+            // parent's and its extensions' instances share the parent's table
+            // and display field, so one scan of that table covers them all.
             let typeInfos = try CollectionInstanceTypeInfo.fetchAll(
                 db,
                 sql: """
                     SELECT DISTINCT
-                        instance_id_type_id.type_id AS typeID,
+                        root_type.id AS typeID,
                         field.field_index AS fieldIndex,
-                        ("type".is_builtin = 1 AND "type".name = ?) AS isPerson
+                        (root_type.is_builtin = 1 AND root_type.name = ?) AS isPerson
                     FROM instance_id_collection_id
                     JOIN instance_id_type_id
                         ON instance_id_type_id.instance_id = instance_id_collection_id.instance_id
                     JOIN "type"
                         ON "type".id = instance_id_type_id.type_id
+                    JOIN "type" AS root_type
+                        ON root_type.id = COALESCE("type".parent_type_id, "type".id)
                     JOIN field
-                        ON field.type_id = instance_id_type_id.type_id
+                        ON field.type_id = root_type.id
                         AND field.id = (
                             SELECT f2.id FROM field f2
-                            WHERE f2.type_id = instance_id_type_id.type_id
+                            WHERE f2.type_id = root_type.id
                             ORDER BY f2.is_primary DESC, f2.field_display_index ASC, f2.id
                             LIMIT 1
                         )
                     WHERE instance_id_collection_id.collection_id = ?
-                    ORDER BY instance_id_type_id.type_id
+                    ORDER BY root_type.id
                     """,
                 arguments: [PERSON_TYPE_NAME, collectionID]
             )
@@ -1359,67 +1408,75 @@ struct AppDatabase {
 
     func deleteInstance(instanceID: Int64) throws {
         try dbQueue.write { db in
-            guard let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID) else {
-                throw DatabaseError(message: "Instance not found.")
-            }
-
-            let pointMapTypeID = try Int64.fetchOne(
-                db,
-                sql: """
-                    SELECT id FROM "type" WHERE name = ? AND is_builtin = 1
-                    """,
-                arguments: [POINTMAP_TYPE_NAME]
-            )
-            let isPointMap = (typeID == pointMapTypeID)
-
-            let boundaryMapTypeID = try Int64.fetchOne(
-                db,
-                sql: """
-                    SELECT id FROM "type" WHERE name = ? AND is_builtin = 1
-                    """,
-                arguments: [BOUNDARYMAP_TYPE_NAME]
-            )
-            let isBoundaryMap = (typeID == boundaryMapTypeID)
-
-            // Deleting a Person first converts every reference to them on other
-            // people into a bare-name entry (preserving structure + SRS), and —
-            // when the reset-on-connection-change option is on — resets the
-            // affected enabled queries.
-            let personTypeID = try? Self.fetchPersonTypeID(db: db)
-            if typeID == personTypeID {
-                let changes = try Self.deletePersonRelations(db: db, instanceID: instanceID)
-                if try Self.personResetsQueriesOnConnectionChange(db: db) {
-                    try Self.resetPersonQueriesForRelationshipChanges(db: db, changes: changes)
-                }
-            }
-
-            try db.execute(
-                sql: """
-                    DELETE FROM instance_id_collection_id
-                    WHERE instance_id = ?
-                    """,
-                arguments: [instanceID]
-            )
-
-            try db.execute(
-                sql: """
-                    DELETE FROM instance_id_type_id
-                    WHERE instance_id = ?
-                    """,
-                arguments: [instanceID]
-            )
-
-            if !isPointMap && !isBoundaryMap {
-                try db.execute(
-                    sql: """
-                        DELETE FROM "type\(typeID)"
-                        WHERE id = ?
-                        """,
-                    arguments: [instanceID]
-                )
-            }
-            // For PointMap and BoundaryMap, cascade from instance_id_type_id → *_instance handles cleanup.
+            try Self.deleteInstance(db: db, instanceID: instanceID)
         }
+    }
+
+    static func deleteInstance(db: Database, instanceID: Int64) throws {
+        guard let typeID = try fetchTypeID(db: db, instanceID: instanceID) else {
+            throw DatabaseError(message: "Instance not found.")
+        }
+
+        let pointMapTypeID = try Int64.fetchOne(
+            db,
+            sql: """
+                SELECT id FROM "type" WHERE name = ? AND is_builtin = 1
+                """,
+            arguments: [POINTMAP_TYPE_NAME]
+        )
+        let isPointMap = (typeID == pointMapTypeID)
+
+        let boundaryMapTypeID = try Int64.fetchOne(
+            db,
+            sql: """
+                SELECT id FROM "type" WHERE name = ? AND is_builtin = 1
+                """,
+            arguments: [BOUNDARYMAP_TYPE_NAME]
+        )
+        let isBoundaryMap = (typeID == boundaryMapTypeID)
+
+        // Deleting a person (a Person or an instance of a Person extension)
+        // first converts every reference to them on other people into a
+        // bare-name entry (preserving structure + SRS), and — when the
+        // reset-on-connection-change option is on — resets the affected
+        // enabled queries.
+        if try isPersonFamilyType(db: db, typeID: typeID) {
+            let changes = try deletePersonRelations(db: db, instanceID: instanceID)
+            if try personResetsQueriesOnConnectionChange(db: db) {
+                try resetPersonQueriesForRelationshipChanges(db: db, changes: changes)
+            }
+        }
+
+        // The instance's row lives in its family's table (the parent's, for
+        // an instance of a type extension).
+        let tableName = try instanceTableName(db: db, typeID: typeID)
+
+        try db.execute(
+            sql: """
+                DELETE FROM instance_id_collection_id
+                WHERE instance_id = ?
+                """,
+            arguments: [instanceID]
+        )
+
+        try db.execute(
+            sql: """
+                DELETE FROM instance_id_type_id
+                WHERE instance_id = ?
+                """,
+            arguments: [instanceID]
+        )
+
+        if !isPointMap && !isBoundaryMap {
+            try db.execute(
+                sql: """
+                    DELETE FROM \(tableName)
+                    WHERE id = ?
+                    """,
+                arguments: [instanceID]
+            )
+        }
+        // For PointMap and BoundaryMap, cascade from instance_id_type_id → *_instance handles cleanup.
     }
 
     // `caseSensitive` (here and in searchQueries/searchMapElements) only
@@ -1445,7 +1502,8 @@ struct AppDatabase {
                         InstanceSearchSection(
                             typeID: typeInfo.typeID,
                             typeName: typeInfo.typeName,
-                            instances: rows
+                            instances: rows,
+                            isPerson: typeInfo.isPerson
                         )
                     )
                 }
@@ -1589,7 +1647,7 @@ struct AppDatabase {
                 let whereClause = searchConditions.sql.isEmpty ? "" : "\nWHERE \(searchConditions.sql)"
                 let typeIDs = try Int64.fetchAll(
                     db,
-                    sql: "SELECT \(tableAlias).id FROM \"type\(typeInfo.typeID)\" AS \(tableAlias)\(whereClause)",
+                    sql: "SELECT \(tableAlias).id FROM \(typeInfo.tableSource) AS \(tableAlias)\(whereClause)",
                     arguments: searchConditions.arguments
                 )
                 ids.formUnion(typeIDs)
@@ -1655,8 +1713,12 @@ struct AppDatabase {
             guard let field = fields.first(where: { Self.sqliteNocaseEquals($0.name, entry.fieldName) }) else {
                 throw DatabaseError(message: "Unknown field in the field filter: \(entry.typeName):\(entry.fieldName)")
             }
-            if !indicesByTypeID[typeInfo.typeID, default: []].contains(field.fieldIndex) {
-                indicesByTypeID[typeInfo.typeID, default: []].append(field.fieldIndex)
+            // An entry covers the named type and — like `type:` — its
+            // extensions, whose instances carry the same field.
+            for target in typeInfos where target.lineage.contains(where: { $0.typeID == typeInfo.typeID }) {
+                if !indicesByTypeID[target.typeID, default: []].contains(field.fieldIndex) {
+                    indicesByTypeID[target.typeID, default: []].append(field.fieldIndex)
+                }
             }
         }
         return indicesByTypeID
@@ -1671,7 +1733,6 @@ struct AppDatabase {
             let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
             var sections: [QuerySearchSection] = []
 
-            let personTypeID = try? Self.fetchPersonTypeID(db: db)
             for typeInfo in typeInfos {
                 var rows = try fetchQuerySearchRows(
                     db: db,
@@ -1681,8 +1742,8 @@ struct AppDatabase {
 
                 // Built-in Person relationship queries merge into the same
                 // section (section ids are type ids, so a second Person section
-                // would collide).
-                if typeInfo.typeID == personTypeID {
+                // would collide) — for Person and for each of its extensions.
+                if typeInfo.isPerson {
                     rows += try fetchPersonQuerySearchRows(
                         db: db,
                         typeInfo: typeInfo,
@@ -1703,7 +1764,8 @@ struct AppDatabase {
                         QuerySearchSection(
                             typeID: typeInfo.typeID,
                             typeName: typeInfo.typeName,
-                            queries: rows
+                            queries: rows,
+                            isPerson: typeInfo.isPerson
                         )
                     )
                 }
@@ -1913,9 +1975,8 @@ struct AppDatabase {
             try validateNamedSearchComponents(in: parsedQuery.expression, db: db)
 
             let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
-            let personTypeID = try? Self.fetchPersonTypeID(db: db)
             for typeInfo in typeInfos {
-                let tableName = "\"type\(typeInfo.typeID)\""
+                let tableName = typeInfo.tableSource
                 let tableAlias = "instance_table"
                 let searchConditions = makeQuerySearchConditions(
                     tableAlias: tableAlias,
@@ -1940,7 +2001,7 @@ struct AppDatabase {
                     arguments: searchConditions.arguments
                 )
 
-                if typeInfo.typeID == personTypeID {
+                if typeInfo.isPerson {
                     let personConditions = makeQuerySearchConditions(
                         tableAlias: tableAlias,
                         typeInfo: typeInfo,
@@ -1956,7 +2017,7 @@ struct AppDatabase {
                                 interval = 0
                             WHERE id IN (
                                 SELECT pq.id
-                                FROM \(Self.personQueryJoinFrom(personTypeID: typeInfo.typeID))
+                                FROM \(Self.personQueryJoinFrom(typeInfo: typeInfo))
                                 WHERE \(personWhere)
                             )
                             """,
@@ -2509,16 +2570,19 @@ struct AppDatabase {
         FROM query_type
         """
 
-    /// A type's query types, by name.
-    nonisolated private static func fetchQueryTypes(db: Database, typeID: Int64) throws -> [QueryType] {
+    /// The query types an instance of the type may enable, by name — for a
+    /// type extension the parent's (inherited) first, then its own; each
+    /// one's `typeID` says which type owns it.
+    nonisolated static func fetchQueryTypes(db: Database, typeID: Int64) throws -> [QueryType] {
         try QueryType.fetchAll(
             db,
             sql: """
                 \(queryTypeSelectSQL)
                 WHERE type_id = ?
-                ORDER BY name COLLATE NOCASE, id
+                    OR type_id = (SELECT parent_type_id FROM "type" WHERE id = ?)
+                ORDER BY (type_id = ?), name COLLATE NOCASE, id
                 """,
-            arguments: [typeID]
+            arguments: [typeID, typeID, typeID]
         )
     }
 
@@ -2565,6 +2629,8 @@ struct AppDatabase {
                 return try fetchBoundaryMapTypeInstancesPageData(db: db, expression: parsedQuery?.expression)
             }
 
+            // The display field is the family root's (an extension lists its
+            // instances by the parent's display field).
             guard let displayFieldInfo = try TypeInstancesDisplayFieldInfo.fetchOne(
                 db,
                 sql: """
@@ -2576,24 +2642,26 @@ struct AppDatabase {
                     ORDER BY is_primary DESC, field_display_index ASC, id
                     LIMIT 1
                     """,
-                arguments: [typeID]
+                arguments: [try Self.fetchRootTypeID(db: db, typeID: typeID)]
             ) else {
                 throw DatabaseError(message: "Type is missing a field with display_index = 1.")
             }
+            guard let typeInfo = try fetchInstanceSearchTypeInfo(db: db, typeID: typeID) else {
+                throw DatabaseError(message: "Type not found.")
+            }
 
+            // Inherited query types first, then the type's own.
             let queryTypes = try Self.fetchQueryTypes(db: db, typeID: typeID)
 
-            let tableName = "\"type\(typeID)\""
+            // Exactly this type's instances: a parent's table lists only its
+            // own, never its extensions'.
+            let tableName = typeInfo.tableSource
             let tableAlias = "instance_table"
             let displayColumnName = "\"field\(displayFieldInfo.fieldIndex)\""
 
             var whereClause = ""
             var instanceArguments = StatementArguments()
             if let parsedQuery {
-                let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
-                guard let typeInfo = typeInfos.first(where: { $0.typeID == typeID }) else {
-                    throw DatabaseError(message: "Type not found.")
-                }
                 let conditions = makeInstanceSearchConditions(
                     tableAlias: tableAlias,
                     typeInfo: typeInfo,
@@ -2624,9 +2692,9 @@ struct AppDatabase {
                         query.instance_id AS instanceID,
                         query.query_type_id AS queryTypeID
                     FROM query
-                    JOIN query_type
-                        ON query_type.id = query.query_type_id
-                    WHERE query_type.type_id = ?
+                    JOIN instance_id_type_id
+                        ON instance_id_type_id.instance_id = query.instance_id
+                    WHERE instance_id_type_id.type_id = ?
                     ORDER BY query.instance_id, query.query_type_id
                     """,
                 arguments: [typeID]
@@ -2729,9 +2797,10 @@ struct AppDatabase {
                 throw DatabaseError(message: "Instance not found.")
             }
 
+            // Inherited fields included, for an instance of a type extension.
             let fields = try Self.fetchTypeFields(db: db, typeID: typeID)
 
-            let tableName = "\"type\(typeID)\""
+            let tableName = try Self.instanceTableName(db: db, typeID: typeID)
             let selectColumns = fields.map { field in
                 "\"field\(field.fieldIndex)\" AS \"field_\(field.id)\""
             }.joined(separator: ", ")
@@ -2751,17 +2820,17 @@ struct AppDatabase {
                 return (field.id, row?[columnName] as String? ?? "")
             })
 
+            // An instance's query rows are all of its own type's query types
+            // or — for an extension's instance — the parent's.
             let enabledQueryTypeIDs = Set(try Int64.fetchAll(
                 db,
                 sql: """
-                    SELECT query.query_type_id
+                    SELECT query_type_id
                     FROM query
-                    JOIN query_type
-                        ON query_type.id = query.query_type_id
-                    WHERE query.instance_id = ? AND query_type.type_id = ?
-                    ORDER BY query.query_type_id
+                    WHERE instance_id = ?
+                    ORDER BY query_type_id
                     """,
-                arguments: [instanceID, typeID]
+                arguments: [instanceID]
             ))
 
             let maxIntervalRows = try Row.fetchAll(
@@ -2811,16 +2880,18 @@ struct AppDatabase {
                 throw DatabaseError(message: "Instance not found.")
             }
 
+            // Lowest id among the type's query types, inherited ones included.
             guard let queryTypeID = try Int64.fetchOne(
                 db,
                 sql: """
                     SELECT id
                     FROM query_type
                     WHERE type_id = ?
+                        OR type_id = (SELECT parent_type_id FROM "type" WHERE id = ?)
                     ORDER BY id
                     LIMIT 1
                     """,
-                arguments: [typeID]
+                arguments: [typeID, typeID]
             ) else {
                 throw DatabaseError(message: "No query types exist for this instance's type.")
             }
@@ -2924,37 +2995,45 @@ struct AppDatabase {
             throw DatabaseError(message: "Instance not found.")
         }
 
-        let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
-        guard let typeInfo = typeInfos.first(where: { $0.typeID == typeID }) else {
+        guard let typeInfo = try fetchInstanceSearchTypeInfo(db: db, typeID: typeID) else {
             throw DatabaseError(message: "Type not found for instance.")
         }
 
         guard let queryRow = try StudyQueryRow.fetchOne(
             db,
             sql: """
-                SELECT
-                    ? AS instanceID,
-                    query_type.id AS queryTypeID,
-                    0 AS interval,
-                    NULL AS maxInterval,
-                    NULL AS lastAnsweredTimestamp,
-                    0 AS queryState,
-                    query_type.name AS queryTypeName,
-                    query_type.question_html AS questionHTML,
-                    query_type.answer_html AS answerHTML,
-                    "type".css AS typeCSS
-                FROM query_type
-                JOIN "type"
-                    ON "type".id = query_type.type_id
-                WHERE query_type.id = ?
-                    AND query_type.type_id = ?
+                \(Self.queryTypePreviewRowSQL(typeInfo: typeInfo))
                 """,
-            arguments: [instanceID, queryTypeID, typeID]
+            arguments: [instanceID, try Self.fetchEffectiveTypeCSS(db: db, typeID: typeID), queryTypeID]
         ) else {
             throw DatabaseError(message: "Query type not found for instance type.")
         }
 
         return try makeStudyQuery(db: db, typeInfo: typeInfo, queryRow: queryRow)
+    }
+
+    /// One query type as a zeroed StudyQueryRow, for the previews. Arguments:
+    /// the instance id (0 for a draft), the type's effective CSS, the query
+    /// type id. The query type must belong to the type's lineage — an
+    /// extension previews its parent's query types too, with its own
+    /// effective CSS.
+    private static func queryTypePreviewRowSQL(typeInfo: InstanceSearchTypeInfo) -> String {
+        """
+        SELECT
+            ? AS instanceID,
+            query_type.id AS queryTypeID,
+            0 AS interval,
+            NULL AS maxInterval,
+            NULL AS lastAnsweredTimestamp,
+            0 AS queryState,
+            query_type.name AS queryTypeName,
+            query_type.question_html AS questionHTML,
+            query_type.answer_html AS answerHTML,
+            ? AS typeCSS
+        FROM query_type
+        WHERE query_type.id = ?
+            AND query_type.type_id IN (\(typeInfo.lineage.map { String($0.typeID) }.joined(separator: ", ")))
+        """
     }
 
     /// Builds a preview `StudyQuery` for a query type from its type alone, without
@@ -2969,44 +3048,28 @@ struct AppDatabase {
         instanceID: Int64? = nil
     ) throws -> StudyQuery {
         try dbQueue.read { db in
-            let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
-            guard let typeInfo = typeInfos.first(where: { $0.typeID == typeID }) else {
+            guard let typeInfo = try fetchInstanceSearchTypeInfo(db: db, typeID: typeID) else {
                 throw DatabaseError(message: "Type not found.")
             }
 
             guard let queryRow = try StudyQueryRow.fetchOne(
                 db,
                 sql: """
-                    SELECT
-                        0 AS instanceID,
-                        query_type.id AS queryTypeID,
-                        0 AS interval,
-                        NULL AS maxInterval,
-                        NULL AS lastAnsweredTimestamp,
-                        0 AS queryState,
-                        query_type.name AS queryTypeName,
-                        query_type.question_html AS questionHTML,
-                        query_type.answer_html AS answerHTML,
-                        "type".css AS typeCSS
-                    FROM query_type
-                    JOIN "type"
-                        ON "type".id = query_type.type_id
-                    WHERE query_type.id = ?
-                        AND query_type.type_id = ?
+                    \(Self.queryTypePreviewRowSQL(typeInfo: typeInfo))
                     """,
-                arguments: [queryTypeID, typeID]
+                arguments: [0, try Self.fetchEffectiveTypeCSS(db: db, typeID: typeID), queryTypeID]
             ) else {
                 throw DatabaseError(message: "Query type not found for type.")
             }
 
-            // Carry the type's boolean field names so the draft preview renders
-            // {{Bool}} / {{Bool:bit}} correctly once the caller supplies values
-            // via withFieldValues.
-            let booleanFieldNames = Set(try String.fetchAll(
-                db,
-                sql: "SELECT name FROM field WHERE type_id = ? AND field_type = 'boolean'",
-                arguments: [typeID]
-            ))
+            // Carry the type's boolean field names (inherited ones included)
+            // so the draft preview renders {{Bool}} / {{Bool:bit}} correctly
+            // once the caller supplies values via withFieldValues.
+            let booleanFieldNames = Set(
+                try Self.fetchTypeFields(db: db, typeID: typeID)
+                    .filter { $0.fieldType == .boolean }
+                    .map(\.name)
+            )
 
             return StudyQuery(
                 instanceID: instanceID ?? 0,
@@ -3021,34 +3084,15 @@ struct AppDatabase {
                 answerHTML: queryRow.answerHTML,
                 typeCSS: queryRow.typeCSS,
                 fieldValuesByName: [:],
-                booleanFieldNames: booleanFieldNames
+                booleanFieldNames: booleanFieldNames,
+                isPerson: typeInfo.isPerson
             )
         }
     }
 
-    /// A new type's name, trimmed — or the error for a blank name, one that
-    /// starts with a digit, or one already taken.
-    private static func validatedNewTypeName(_ name: String, db: Database) throws -> String {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else {
-            throw DatabaseError(message: "Type name cannot be empty.")
-        }
-        if nameStartsWithDigit(trimmedName) {
-            throw DatabaseError(message: "A type name cannot start with a digit.")
-        }
-        if try String.fetchOne(
-            db,
-            sql: "SELECT name FROM \"type\" WHERE name = ?",
-            arguments: [trimmedName]
-        ) != nil {
-            throw DatabaseError(message: "A type named \"\(trimmedName)\" already exists.")
-        }
-        return trimmedName
-    }
-
     func createType(name: String) throws -> FlashcardType {
         try dbQueue.write { db in
-            let trimmedName = try Self.validatedNewTypeName(name, db: db)
+            let trimmedName = try Self.validatedTypeName(name, parentTypeID: nil, db: db)
 
             try db.execute(
                 sql: """
@@ -3085,14 +3129,17 @@ struct AppDatabase {
     /// fields (names, order, primary flag, kinds — same field_index layout, so
     /// the dynamic table's columns line up), query types (question/answer HTML
     /// verbatim) and their per-type enablement defaults. Instances are NOT
-    /// copied. Only the name differs, validated like createType.
+    /// copied. Only the name differs, validated like createType. The copy is
+    /// an ordinary type of the source's OWN fields and query types: a
+    /// source's extensions are not copied, and an extension can't be the
+    /// source.
     func duplicateType(sourceTypeID: Int64, name: String) throws -> FlashcardType {
         try dbQueue.write { db in
-            let trimmedName = try Self.validatedNewTypeName(name, db: db)
+            let trimmedName = try Self.validatedTypeName(name, parentTypeID: nil, db: db)
             guard let source = try Row.fetchOne(
                 db,
                 sql: """
-                    SELECT description, css, COALESCE(is_builtin, 0) AS is_builtin
+                    SELECT description, css, COALESCE(is_builtin, 0) AS is_builtin, parent_type_id
                     FROM "type"
                     WHERE id = ?
                     """,
@@ -3102,6 +3149,9 @@ struct AppDatabase {
             }
             if ((source["is_builtin"] as Int64?) ?? 0) != 0 {
                 throw DatabaseError(message: "Built-in types cannot be duplicated.")
+            }
+            if (source["parent_type_id"] as Int64?) != nil {
+                throw DatabaseError(message: "Type extensions cannot be duplicated.")
             }
             let description = source["description"] as String? ?? ""
             let css = source["css"] as String? ?? ""
@@ -3282,6 +3332,10 @@ struct AppDatabase {
         }
     }
 
+    /// Deletes a type with all its instances — and, for a type with
+    /// extensions, every extension with all of its instances too. (An
+    /// extension passed here is deleted with its instances; the Types page
+    /// uses `deleteTypeExtension` to offer keeping them.)
     func deleteType(typeID: Int64) throws {
         try dbQueue.write { db in
             let isBuiltin = try Bool.fetchOne(
@@ -3291,6 +3345,21 @@ struct AppDatabase {
             ) ?? false
             if isBuiltin {
                 throw DatabaseError(message: "Built-in types cannot be deleted.")
+            }
+            if try Self.fetchParentTypeID(db: db, typeID: typeID) != nil {
+                try Self.deleteTypeExtension(db: db, typeID: typeID, keepInstances: false)
+                return
+            }
+            // The extensions go first: their type rows reference this one,
+            // and their instances and columns live in this type's table,
+            // which is dropped below. (Only an ordinary type reaches here, so
+            // none of these instances is a person needing the relationship
+            // cleanup of deleteInstance.)
+            for extensionTypeID in try Self.fetchExtensionTypeIDs(db: db, parentTypeID: typeID) {
+                try db.execute(sql: "DELETE FROM query_type WHERE type_id = ?", arguments: [extensionTypeID])
+                try db.execute(sql: "DELETE FROM instance_id_type_id WHERE type_id = ?", arguments: [extensionTypeID])
+                try db.execute(sql: "DELETE FROM field WHERE type_id = ?", arguments: [extensionTypeID])
+                try db.execute(sql: "DELETE FROM \"type\" WHERE id = ?", arguments: [extensionTypeID])
             }
             try db.execute(
                 sql: """
@@ -3354,7 +3423,7 @@ struct AppDatabase {
             }
             let allColumnNames = ["id"] + fieldColumnNames
             let placeholders = Array(repeating: "?", count: allColumnNames.count).joined(separator: ", ")
-            let tableName = "\"type\(typeID)\""
+            let tableName = try Self.instanceTableName(db: db, typeID: typeID)
             let insertSQL = """
                 INSERT INTO \(tableName) (\(allColumnNames.joined(separator: ", ")))
                 VALUES (\(placeholders))
@@ -3412,7 +3481,7 @@ struct AppDatabase {
             )
             try db.execute(
                 sql: """
-                    UPDATE "type\(typeID)"
+                    UPDATE \(try Self.instanceTableName(db: db, typeID: typeID))
                     SET \(assignments)
                     WHERE id = ?
                     """,
@@ -3422,14 +3491,12 @@ struct AppDatabase {
             let existingQueryTypeIDs = Set(try Int64.fetchAll(
                 db,
                 sql: """
-                    SELECT query.query_type_id
+                    SELECT query_type_id
                     FROM query
-                    JOIN query_type
-                        ON query_type.id = query.query_type_id
-                    WHERE query.instance_id = ? AND query_type.type_id = ?
-                    ORDER BY query.query_type_id
+                    WHERE instance_id = ?
+                    ORDER BY query_type_id
                     """,
-                arguments: [instanceID, typeID]
+                arguments: [instanceID]
             ))
 
             let queryTypeIDsToAdd = queryTypeIDs.subtracting(existingQueryTypeIDs)
@@ -3496,7 +3563,16 @@ struct AppDatabase {
     /// enabled still get a clean new query. When `removeFromCollections` is true the
     /// instances are removed from all collections.
     ///
-    /// Supports Object->Object and Object->Person conversions only.
+    /// Supports Object->Object and Object->Person conversions, type
+    /// extensions included on either side (their fields and query types are
+    /// the inherited ones plus their own). A conversion WITHIN A FAMILY — a
+    /// type and its extensions, in any direction, Person's family too — keeps
+    /// the instance's row: the shared (parent's) fields keep their values
+    /// whatever `fieldMapping` says, only the destination's own fields are
+    /// mapped, the source's own fields are cleared, and an enabled query type
+    /// the two types share keeps its SRS data unless `queryDataSources` maps
+    /// it elsewhere. A person's relationships and built-in queries are
+    /// untouched. Converting a person OUT of Person's family is not supported.
     func changeInstanceType(
         instanceIDs: [Int64],
         sourceTypeID: Int64,
@@ -3512,11 +3588,15 @@ struct AppDatabase {
         guard !instanceIDs.isEmpty else { return }
 
         try dbQueue.write { db in
-            if let personTypeID = try? Self.fetchPersonTypeID(db: db) {
-                if sourceTypeID == personTypeID {
-                    throw DatabaseError(message: "Person instances cannot be converted to another type.")
+            let sourceRootTypeID = try Self.fetchRootTypeID(db: db, typeID: sourceTypeID)
+            let destRootTypeID = try Self.fetchRootTypeID(db: db, typeID: destTypeID)
+            let isSameFamily = sourceRootTypeID == destRootTypeID
+
+            if !isSameFamily, let personTypeID = try? Self.fetchPersonTypeID(db: db) {
+                if sourceRootTypeID == personTypeID {
+                    throw DatabaseError(message: "Person instances can only be converted between Person and its extensions.")
                 }
-                if destTypeID == personTypeID {
+                if destRootTypeID == personTypeID {
                     let sexFieldIDs = try Int64.fetchAll(
                         db,
                         sql: "SELECT id FROM field WHERE type_id = ? AND field_type = 'sex'",
@@ -3527,9 +3607,12 @@ struct AppDatabase {
                     }
                 }
             }
+            // Inherited fields included on both sides.
             let sourceFields = try Self.fetchTypeFields(db: db, typeID: sourceTypeID)
             let destFields = try Self.fetchTypeFields(db: db, typeID: destTypeID)
             let sourceFieldByID = Dictionary(uniqueKeysWithValues: sourceFields.map { ($0.id, $0) })
+            // Within a family: the parent's fields, which both types have.
+            let sharedFieldIDs = Set(sourceFields.map(\.id)).intersection(destFields.map(\.id))
 
             // Validate the mapping references real fields.
             for (destFieldID, sourceFieldID) in fieldMapping {
@@ -3540,22 +3623,22 @@ struct AppDatabase {
                     throw DatabaseError(message: "Unknown source field in mapping.")
                 }
             }
-            // Validate the chosen query types belong to the destination type.
-            let validDestQueryTypeIDs = try Set(Int64.fetchAll(
-                db,
-                sql: "SELECT id FROM query_type WHERE type_id = ?",
-                arguments: [destTypeID]
-            ))
+            // Validate the chosen query types belong to the destination type
+            // (its own or inherited).
+            let validDestQueryTypeIDs = Set(try Self.fetchQueryTypes(db: db, typeID: destTypeID).map(\.id))
             for queryTypeID in enabledDestQueryTypeIDs where !validDestQueryTypeIDs.contains(queryTypeID) {
                 throw DatabaseError(message: "Query type does not belong to the destination type.")
             }
+            let sourceQueryTypeIDs = Set(try Self.fetchQueryTypes(db: db, typeID: sourceTypeID).map(\.id))
+            // A query type both types have (the parent's, within a family)
+            // keeps its SRS data by default: it copies from itself.
+            var queryDataSources = queryDataSources
+            for queryTypeID in enabledDestQueryTypeIDs
+            where sourceQueryTypeIDs.contains(queryTypeID) && queryDataSources[queryTypeID] == nil {
+                queryDataSources[queryTypeID] = queryTypeID
+            }
             // Validate the copy-data mapping: dest keys and source values must each
             // belong to their respective types.
-            let sourceQueryTypeIDs = try Set(Int64.fetchAll(
-                db,
-                sql: "SELECT id FROM query_type WHERE type_id = ?",
-                arguments: [sourceTypeID]
-            ))
             for (destQueryTypeID, sourceQueryTypeID) in queryDataSources {
                 guard validDestQueryTypeIDs.contains(destQueryTypeID) else {
                     throw DatabaseError(message: "Copy-data destination query type does not belong to the destination type.")
@@ -3568,8 +3651,20 @@ struct AppDatabase {
             let destColumnNames = ["id"] + destFields.map { "field\($0.fieldIndex)" }
             let destPlaceholders = Array(repeating: "?", count: destColumnNames.count).joined(separator: ", ")
             let destInsertSQL = """
-                INSERT INTO "type\(destTypeID)" (\(destColumnNames.joined(separator: ", ")))
+                INSERT INTO "type\(destRootTypeID)" (\(destColumnNames.joined(separator: ", ")))
                 VALUES (\(destPlaceholders))
+                """
+
+            // Within a family the row stays: the destination's own fields take
+            // their mapped values and the source's own fields are cleared (to
+            // the columns' defaults), so nothing stale resurfaces if the
+            // instance is converted back later.
+            let destOnlyFields = destFields.filter { !sharedFieldIDs.contains($0.id) }
+            let sourceOnlyFields = sourceFields.filter { !sharedFieldIDs.contains($0.id) }
+            let sameFamilyUpdateSQL: String? = (destOnlyFields + sourceOnlyFields).isEmpty ? nil : """
+                UPDATE "type\(destRootTypeID)"
+                SET \((destOnlyFields + sourceOnlyFields).map { "\"field\($0.fieldIndex)\" = ?" }.joined(separator: ", "))
+                WHERE id = ?
                 """
 
             let sourceSelectColumns = sourceFields.map { field in
@@ -3592,7 +3687,7 @@ struct AppDatabase {
                         db,
                         sql: """
                             SELECT \(sourceSelectColumns)
-                            FROM "type\(sourceTypeID)"
+                            FROM "type\(sourceRootTypeID)"
                             WHERE id = ?
                             """,
                         arguments: [instanceID]
@@ -3603,11 +3698,10 @@ struct AppDatabase {
                 }
 
                 // 2. Compute destination values via the mapping.
-                var insertArguments: [DatabaseValue] = [instanceID.databaseValue]
-                for field in destFields {
+                func mappedValue(for field: TypeField) -> DatabaseValue {
                     let mappedSourceID = fieldMapping[field.id] ?? nil
                     let rawValue = mappedSourceID.flatMap { sourceValuesByFieldID[$0] } ?? ""
-                    insertArguments.append(Self.normalizedFieldValue(rawValue, kind: field.fieldType).databaseValue)
+                    return Self.normalizedFieldValue(rawValue, kind: field.fieldType).databaseValue
                 }
 
                 // 3. Repoint the instance to the destination type.
@@ -3616,14 +3710,27 @@ struct AppDatabase {
                     arguments: [destTypeID, instanceID]
                 )
 
-                // 4. Insert the destination row (same instance id preserved).
-                try db.execute(sql: destInsertSQL, arguments: StatementArguments(insertArguments)!)
+                if isSameFamily {
+                    // 4/5. Same table: update the row in place.
+                    if let sameFamilyUpdateSQL {
+                        var updateArguments = destOnlyFields.map(mappedValue(for:))
+                        updateArguments += sourceOnlyFields.map { field in
+                            Self.normalizedFieldValue("", kind: field.fieldType).databaseValue
+                        }
+                        updateArguments.append(instanceID.databaseValue)
+                        try db.execute(sql: sameFamilyUpdateSQL, arguments: StatementArguments(updateArguments)!)
+                    }
+                } else {
+                    // 4. Insert the destination row (same instance id preserved).
+                    let insertArguments = [instanceID.databaseValue] + destFields.map(mappedValue(for:))
+                    try db.execute(sql: destInsertSQL, arguments: StatementArguments(insertArguments)!)
 
-                // 5. Remove the old source-type row.
-                try db.execute(
-                    sql: "DELETE FROM \"type\(sourceTypeID)\" WHERE id = ?",
-                    arguments: [instanceID]
-                )
+                    // 5. Remove the old source-type row.
+                    try db.execute(
+                        sql: "DELETE FROM \"type\(sourceRootTypeID)\" WHERE id = ?",
+                        arguments: [instanceID]
+                    )
+                }
 
                 // 6. Reset queries to exactly the selected destination query types,
                 //    copying SRS data where a "Copy Data From" source query exists on
@@ -4436,14 +4543,20 @@ struct AppDatabase {
             guard fieldType != .sex else {
                 throw DatabaseError(message: "Sex fields are built into the Person type and cannot be created.")
             }
+            try Self.ensureFieldNameAvailable(db: db, typeID: typeID, name: name)
+
+            // A family (a type and its extensions) shares the root's table,
+            // so a new field's column index must be free across all of it.
+            let rootTypeID = try Self.fetchRootTypeID(db: db, typeID: typeID)
             let nextFieldIndex = (try Int.fetchOne(
                 db,
                 sql: """
                     SELECT MAX(field_index)
                     FROM field
                     WHERE type_id = ?
+                        OR type_id IN (SELECT id FROM "type" WHERE parent_type_id = ?)
                     """,
-                arguments: [typeID]
+                arguments: [rootTypeID, rootTypeID]
             ) ?? 0) + 1
 
             try db.execute(
@@ -4461,7 +4574,7 @@ struct AppDatabase {
             let columnDefinition = fieldType == .boolean ? "TEXT NOT NULL DEFAULT '0'" : "TEXT DEFAULT ''"
             try db.execute(
                 sql: """
-                    ALTER TABLE "type\(typeID)"
+                    ALTER TABLE "type\(rootTypeID)"
                     ADD COLUMN "field\(nextFieldIndex)" \(columnDefinition)
                     """
             )
@@ -4507,8 +4620,10 @@ struct AppDatabase {
             }
             // Only text fields count toward the minimum: every type must keep at
             // least one text field (it supplies the instance display value).
-            // Boolean fields can always be deleted.
-            if field.fieldType == .text {
+            // Boolean fields can always be deleted — and so can any field of
+            // a type extension, whose display value is the parent's.
+            let rootTypeID = try Self.fetchRootTypeID(db: db, typeID: typeID)
+            if field.fieldType == .text && rootTypeID == typeID {
                 let textFieldCount = try Int.fetchOne(
                     db,
                     sql: "SELECT COUNT(*) FROM field WHERE type_id = ? AND field_type = 'text'",
@@ -4521,7 +4636,7 @@ struct AppDatabase {
 
             try db.execute(
                 sql: """
-                    ALTER TABLE "type\(typeID)"
+                    ALTER TABLE "type\(rootTypeID)"
                     DROP COLUMN "field\(field.fieldIndex)"
                     """
             )
@@ -4555,6 +4670,7 @@ struct AppDatabase {
             if isProtected {
                 throw DatabaseError(message: "This field is built into the Person type and cannot be renamed.")
             }
+            try Self.ensureFieldNameAvailable(db: db, typeID: typeID, name: newName, excludingFieldID: fieldID)
             try db.execute(
                 sql: """
                     UPDATE field
@@ -4591,11 +4707,14 @@ struct AppDatabase {
         }
     }
 
-    // An instance's display value: its primary/first display field's raw text.
+    // An instance's display value: its primary/first display field's raw text
+    // (the PARENT's display field for an instance of a type extension, in the
+    // parent's table — hence the root type id).
     nonisolated static func fetchInstanceDisplayValue(db: Database, instanceID: Int64) throws -> String {
-        guard let typeID = try fetchTypeID(db: db, instanceID: instanceID) else {
+        guard let instanceTypeID = try fetchTypeID(db: db, instanceID: instanceID) else {
             return ""
         }
+        let typeID = try fetchRootTypeID(db: db, typeID: instanceTypeID)
         guard let fieldIndex = try Int.fetchOne(
             db,
             sql: "SELECT field_index FROM field WHERE type_id = ? ORDER BY is_primary DESC, field_display_index ASC, id LIMIT 1",
@@ -4611,10 +4730,11 @@ struct AppDatabase {
         return value ?? ""
     }
 
+    /// Renames a type — or a type extension, whose `newName` is its own name
+    /// (the part after the period; the canonical "Parent.name" follows). The
+    /// name is validated like a new one: no leading digit, no period, not
+    /// taken by another type (or by another extension of the same parent).
     func renameType(typeID: Int64, to newName: String) throws {
-        if Self.nameStartsWithDigit(newName) {
-            throw DatabaseError(message: "A type name cannot start with a digit.")
-        }
         try dbQueue.write { db in
             let isBuiltin = try Bool.fetchOne(
                 db,
@@ -4624,13 +4744,19 @@ struct AppDatabase {
             if isBuiltin {
                 throw DatabaseError(message: "Built-in types cannot be renamed.")
             }
+            let validatedName = try Self.validatedTypeName(
+                newName,
+                parentTypeID: try Self.fetchParentTypeID(db: db, typeID: typeID),
+                excludingTypeID: typeID,
+                db: db
+            )
             try db.execute(
                 sql: """
                     UPDATE "type"
                     SET name = ?
                     WHERE id = ?
                     """,
-                arguments: [newName, typeID]
+                arguments: [validatedName, typeID]
             )
         }
     }
@@ -4803,49 +4929,97 @@ struct AppDatabase {
         cache.set(value)
     }
 
+    /// Every type with fields as a scan target (see InstanceSearchTypeInfo):
+    /// the ordinary types by id, each directly followed by its extensions by
+    /// id. A type without fields — the two map types — is left out, and so
+    /// are its (impossible) extensions.
     nonisolated func fetchInstanceSearchTypeInfos(db: Database) throws -> [InstanceSearchTypeInfo] {
-        let rows = try InstanceSearchTypeFieldInfo.fetchAll(
+        let typeRows = try Row.fetchAll(
+            db,
+            sql: """
+                SELECT id, name, parent_type_id, COALESCE(is_builtin, 0) AS is_builtin
+                FROM "type"
+                ORDER BY id
+                """
+        )
+        let fieldRows = try InstanceSearchTypeFieldInfo.fetchAll(
             db,
             sql: """
                 SELECT
-                    "type".id AS typeID,
-                    "type".name AS typeName,
-                    field.field_index AS fieldIndex,
-                    field.field_display_index AS fieldDisplayIndex,
-                    COALESCE(field.is_primary, 0) AS isPrimary
-                FROM "type"
-                JOIN field
-                    ON field.type_id = "type".id
-                ORDER BY "type".id, field.field_index
+                    type_id AS typeID,
+                    field_index AS fieldIndex,
+                    field_display_index AS fieldDisplayIndex,
+                    COALESCE(is_primary, 0) AS isPrimary
+                FROM field
+                ORDER BY type_id, field_index
                 """
         )
+        let fieldRowsByTypeID = Dictionary(grouping: fieldRows, by: \.typeID)
 
-        var groupedRowsByTypeID: [Int64: [InstanceSearchTypeFieldInfo]] = [:]
-        var orderedTypeIDs: [Int64] = []
-
-        for row in rows {
-            if groupedRowsByTypeID[row.typeID] == nil {
-                orderedTypeIDs.append(row.typeID)
+        var extensionRowsByParentID: [Int64: [Row]] = [:]
+        for row in typeRows {
+            if let parentTypeID = row["parent_type_id"] as Int64? {
+                extensionRowsByParentID[parentTypeID, default: []].append(row)
             }
-            groupedRowsByTypeID[row.typeID, default: []].append(row)
         }
 
-        return orderedTypeIDs.compactMap { typeID in
-            guard let rows = groupedRowsByTypeID[typeID],
-                  let displayFieldIndex = rows.sorted(by: { lhs, rhs in
-                      if lhs.isPrimary != rhs.isPrimary { return lhs.isPrimary }
-                      return lhs.fieldDisplayIndex < rhs.fieldDisplayIndex
-                  }).first?.fieldIndex else {
-                return nil
+        var infos: [InstanceSearchTypeInfo] = []
+        for row in typeRows where (row["parent_type_id"] as Int64?) == nil {
+            let rootID: Int64 = row["id"]
+            let rootName = row["name"] as String? ?? ""
+            let rootFieldRows = fieldRowsByTypeID[rootID] ?? []
+            guard let displayFieldIndex = rootFieldRows.min(by: { lhs, rhs in
+                if lhs.isPrimary != rhs.isPrimary { return lhs.isPrimary }
+                if lhs.fieldDisplayIndex != rhs.fieldDisplayIndex { return lhs.fieldDisplayIndex < rhs.fieldDisplayIndex }
+                return lhs.fieldIndex < rhs.fieldIndex
+            })?.fieldIndex else {
+                continue
+            }
+            let isPerson = ((row["is_builtin"] as Int64?) ?? 0) != 0 && rootName == PERSON_TYPE_NAME
+            let rootEntry = TypeLineageEntry(typeID: rootID, typeName: rootName)
+            let extensionRows = extensionRowsByParentID[rootID] ?? []
+            let rootTableName = "\"type\(rootID)\""
+
+            // Only a family's shared table needs the per-type filter.
+            func tableSource(forTypeID typeID: Int64) -> String {
+                guard !extensionRows.isEmpty else { return rootTableName }
+                return """
+                    (SELECT * FROM \(rootTableName) WHERE id IN \
+                    (SELECT instance_id FROM instance_id_type_id WHERE type_id = \(typeID)))
+                    """
             }
 
-            return InstanceSearchTypeInfo(
-                typeID: typeID,
-                typeName: rows[0].typeName,
+            infos.append(InstanceSearchTypeInfo(
+                typeID: rootID,
+                typeName: rootName,
                 displayFieldIndex: displayFieldIndex,
-                allFieldIndices: rows.map(\.fieldIndex)
-            )
+                allFieldIndices: rootFieldRows.map(\.fieldIndex),
+                lineage: [rootEntry],
+                tableSource: tableSource(forTypeID: rootID),
+                isPerson: isPerson
+            ))
+            for extensionRow in extensionRows {
+                let extensionID: Int64 = extensionRow["id"]
+                let extensionName = "\(rootName)\(TYPE_EXTENSION_NAME_SEPARATOR)\(extensionRow["name"] as String? ?? "")"
+                infos.append(InstanceSearchTypeInfo(
+                    typeID: extensionID,
+                    typeName: extensionName,
+                    displayFieldIndex: displayFieldIndex,
+                    allFieldIndices: rootFieldRows.map(\.fieldIndex)
+                        + (fieldRowsByTypeID[extensionID] ?? []).map(\.fieldIndex),
+                    lineage: [rootEntry, TypeLineageEntry(typeID: extensionID, typeName: extensionName)],
+                    tableSource: tableSource(forTypeID: extensionID),
+                    isPerson: isPerson
+                ))
+            }
         }
+        return infos
+    }
+
+    /// The scan target for one type, or nil for a type without fields (a map
+    /// type) or an unknown id.
+    nonisolated func fetchInstanceSearchTypeInfo(db: Database, typeID: Int64) throws -> InstanceSearchTypeInfo? {
+        try fetchInstanceSearchTypeInfos(db: db).first { $0.typeID == typeID }
     }
 
     private func fetchInstanceSearchRows(
@@ -4853,7 +5027,7 @@ struct AppDatabase {
         typeInfo: InstanceSearchTypeInfo,
         parsedQuery: InstanceSearchQuery
     ) throws -> [InstanceSearchResult] {
-        let tableName = "\"type\(typeInfo.typeID)\""
+        let tableName = typeInfo.tableSource
         let tableAlias = "instance_table"
         let displayColumnName = "\"field\(typeInfo.displayFieldIndex)\""
         let searchConditions = makeInstanceSearchConditions(
@@ -4888,7 +5062,7 @@ struct AppDatabase {
         parsedQuery: InstanceSearchQuery,
         linkFieldIndices: [Int]
     ) throws -> [GraphInstanceRow] {
-        let tableName = "\"type\(typeInfo.typeID)\""
+        let tableName = typeInfo.tableSource
         let tableAlias = "instance_table"
         let displayColumnName = "\"field\(typeInfo.displayFieldIndex)\""
         let searchConditions = makeInstanceSearchConditions(
@@ -4931,7 +5105,7 @@ struct AppDatabase {
         typeInfo: InstanceSearchTypeInfo,
         parsedQuery: QuerySearchQuery
     ) throws -> [QuerySearchResult] {
-        let tableName = "\"type\(typeInfo.typeID)\""
+        let tableName = typeInfo.tableSource
         let tableAlias = "instance_table"
         let displayColumnName = "\"field\(typeInfo.displayFieldIndex)\""
         let searchConditions = makeQuerySearchConditions(
@@ -4969,9 +5143,12 @@ struct AppDatabase {
         }
     }
 
-    /// A type's fields, every TypeField column projected, in storage order
-    /// (field_index) or — `inDisplayOrder` — display order. The one place the
-    /// field list is read inside a transaction.
+    /// The fields an instance of the type has, every TypeField column
+    /// projected, in storage order (field_index) or — `inDisplayOrder` —
+    /// display order. For a type extension that is the parent's (inherited)
+    /// fields first, then its own; each one's `typeID` says which type owns
+    /// it, and every one is a column of the family's shared table. The one
+    /// place the field list is read inside a transaction.
     nonisolated static func fetchTypeFields(
         db: Database,
         typeID: Int64,
@@ -4991,9 +5168,10 @@ struct AppDatabase {
                     COALESCE(is_protected, 0) AS isProtected
                 FROM field
                 WHERE type_id = ?
-                ORDER BY \(inDisplayOrder ? "field_display_index" : "field_index"), id
+                    OR type_id = (SELECT parent_type_id FROM "type" WHERE id = ?)
+                ORDER BY (type_id = ?), \(inDisplayOrder ? "field_display_index" : "field_index"), id
                 """,
-            arguments: [typeID]
+            arguments: [typeID, typeID, typeID]
         )
     }
 
@@ -5004,7 +5182,7 @@ struct AppDatabase {
     ) throws -> StudyQuery {
         let fields = try Self.fetchTypeFields(db: db, typeID: typeInfo.typeID)
 
-        let tableName = "\"type\(typeInfo.typeID)\""
+        let tableName = typeInfo.tableSource
         guard let row = try Row.fetchOne(
             db,
             sql: """
@@ -5026,9 +5204,12 @@ struct AppDatabase {
         fields: [TypeField],
         instanceRow: Row
     ) -> StudyQuery {
-        let fieldValuesByName = Dictionary(uniqueKeysWithValues: fields.map { field in
-            (field.name, instanceRow["field\(field.fieldIndex)"] as String? ?? "")
-        })
+        let fieldValuesByName = Dictionary(
+            fields.map { field in
+                (field.name, instanceRow["field\(field.fieldIndex)"] as String? ?? "")
+            },
+            uniquingKeysWith: { _, last in last }
+        )
         let booleanFieldNames = Set(fields.filter { $0.fieldType == .boolean }.map(\.name))
 
         return StudyQuery(
@@ -5045,7 +5226,8 @@ struct AppDatabase {
             typeCSS: queryRow.typeCSS,
             fieldValuesByName: fieldValuesByName,
             booleanFieldNames: booleanFieldNames,
-            priority: queryRow.priority ?? QUERY_PRIORITY_DEFAULT
+            priority: queryRow.priority ?? QUERY_PRIORITY_DEFAULT,
+            isPerson: typeInfo.isPerson
         )
     }
 
@@ -5056,14 +5238,18 @@ struct AppDatabase {
         whereSQL: String,
         additionalArguments: StatementArguments
     ) throws -> [StudyQuery] {
-        let tableName = "\"type\(typeInfo.typeID)\""
+        let tableName = typeInfo.tableSource
         let tableAlias = "instance_table"
         let searchConditions = makeQuerySearchConditions(
             tableAlias: tableAlias,
             typeInfo: typeInfo,
             expression: parsedQuery.expression
         )
-        var arguments = searchConditions.arguments
+        // The CSS is the scanned type's, not the query type's owner's: an
+        // extension's instance renders an inherited query type with the
+        // parent's CSS followed by the extension's.
+        var arguments: StatementArguments = [try Self.fetchEffectiveTypeCSS(db: db, typeID: typeInfo.typeID)]
+        arguments += searchConditions.arguments
         arguments += additionalArguments
         let searchSQL = searchConditions.sql.isEmpty ? whereSQL : "(\(searchConditions.sql)) AND (\(whereSQL))"
 
@@ -5080,15 +5266,13 @@ struct AppDatabase {
                     query_type.name AS queryTypeName,
                     query_type.question_html AS questionHTML,
                     query_type.answer_html AS answerHTML,
-                    "type".css AS typeCSS,
+                    ? AS typeCSS,
                     \(Self.effectivePrioritySQL(srsAlias: "query")) AS priority
                 FROM \(tableName) AS \(tableAlias)
                 JOIN query
                     ON query.instance_id = \(tableAlias).id
                 JOIN query_type
                     ON query_type.id = query.query_type_id
-                JOIN "type"
-                    ON "type".id = query_type.type_id
                 WHERE \(searchSQL)
                 ORDER BY query.instance_id, query.query_type_id
                 """,
@@ -6221,8 +6405,7 @@ struct AppDatabase {
     ) -> (sql: String, arguments: StatementArguments) {
         makeSearchConditions(
             tableAlias: tableAlias,
-            typeName: typeInfo.typeName,
-            typeID: typeInfo.typeID,
+            lineage: typeInfo.lineage,
             fieldIndices: typeInfo.allFieldIndices,
             expression: expression,
             context: .instances
@@ -6241,8 +6424,7 @@ struct AppDatabase {
     ) -> (sql: String, arguments: StatementArguments) {
         makeSearchConditions(
             tableAlias: tableAlias,
-            typeName: typeInfo.typeName,
-            typeID: typeInfo.typeID,
+            lineage: typeInfo.lineage,
             fieldIndices: typeInfo.allFieldIndices,
             expression: expression,
             srsAlias: srsAlias,
@@ -6252,8 +6434,7 @@ struct AppDatabase {
 
     nonisolated private func makeSearchConditions(
         tableAlias: String,
-        typeName: String,
-        typeID: Int64,
+        lineage: [TypeLineageEntry],
         fieldIndices: [Int],
         expression: SearchExpression?,
         srsAlias: String = "query",
@@ -6266,19 +6447,23 @@ struct AppDatabase {
         return makeSearchCondition(
             expression,
             tableAlias: tableAlias,
-            typeName: typeName,
-            typeID: typeID,
+            lineage: lineage,
             fieldIndices: fieldIndices,
             srsAlias: srsAlias,
             context: context
         )
     }
 
+    // `lineage` is the scanned type's (root first — see
+    // InstanceSearchTypeInfo). The type components compare against EVERY
+    // entry, so `type:Parent` holds for the parent's extensions too while
+    // `type:Parent.name` holds for that extension alone; they compile to the
+    // constants 1/0, since the scanned type is known here (the same answers
+    // staticTruthValue folds).
     nonisolated private func makeSearchCondition(
         _ expression: SearchExpression,
         tableAlias: String,
-        typeName: String,
-        typeID: Int64,
+        lineage: [TypeLineageEntry],
         fieldIndices: [Int],
         srsAlias: String = "query",
         context: SearchConditionContext
@@ -6324,14 +6509,12 @@ struct AppDatabase {
             )
 
         case .type(let searchedTypeName):
-            var arguments = StatementArguments()
-            arguments += [typeName, searchedTypeName]
-            return ("? = ? COLLATE NOCASE", arguments)
+            let matches = lineage.contains { Self.sqliteNocaseEquals($0.typeName, searchedTypeName) }
+            return (matches ? "1" : "0", StatementArguments())
 
         case .typeID(let searchedTypeID):
-            var arguments = StatementArguments()
-            arguments += [typeID, searchedTypeID]
-            return ("? = ?", arguments)
+            let matches = lineage.contains { $0.typeID == searchedTypeID }
+            return (matches ? "1" : "0", StatementArguments())
 
         case .id(let instanceID):
             var arguments = StatementArguments()
@@ -6339,27 +6522,21 @@ struct AppDatabase {
             return ("\(tableAlias).id = ?", arguments)
 
         case .queryType(let searchedTypeName, let searchedQueryTypeName):
-            var typeCompareArguments = StatementArguments()
-            typeCompareArguments += [typeName, searchedTypeName]
             return makeQueryTypeCondition(
-                typeCompareSQL: "? = ? COLLATE NOCASE",
-                typeCompareArguments: typeCompareArguments,
+                matchedLineageIndex: lineage.firstIndex { Self.sqliteNocaseEquals($0.typeName, searchedTypeName) },
+                lineage: lineage,
                 searchedQueryTypeName: searchedQueryTypeName,
                 tableAlias: tableAlias,
-                typeID: typeID,
                 srsAlias: srsAlias,
                 context: context
             )
 
         case .queryTypeID(let searchedTypeID, let searchedQueryTypeName):
-            var typeCompareArguments = StatementArguments()
-            typeCompareArguments += [typeID, searchedTypeID]
             return makeQueryTypeCondition(
-                typeCompareSQL: "? = ?",
-                typeCompareArguments: typeCompareArguments,
+                matchedLineageIndex: lineage.firstIndex { $0.typeID == searchedTypeID },
+                lineage: lineage,
                 searchedQueryTypeName: searchedQueryTypeName,
                 tableAlias: tableAlias,
-                typeID: typeID,
                 srsAlias: srsAlias,
                 context: context
             )
@@ -6410,60 +6587,71 @@ struct AppDatabase {
             return ("\(srsAlias).interval = 0", StatementArguments())
 
         case .and(let leftExpression, let rightExpression):
-            let left = makeSearchCondition(leftExpression, tableAlias: tableAlias, typeName: typeName, typeID: typeID, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
-            let right = makeSearchCondition(rightExpression, tableAlias: tableAlias, typeName: typeName, typeID: typeID, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
+            let left = makeSearchCondition(leftExpression, tableAlias: tableAlias, lineage: lineage, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
+            let right = makeSearchCondition(rightExpression, tableAlias: tableAlias, lineage: lineage, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
             var arguments = left.arguments
             arguments += right.arguments
             return ("(\(left.sql)) AND (\(right.sql))", arguments)
 
         case .or(let leftExpression, let rightExpression):
-            let left = makeSearchCondition(leftExpression, tableAlias: tableAlias, typeName: typeName, typeID: typeID, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
-            let right = makeSearchCondition(rightExpression, tableAlias: tableAlias, typeName: typeName, typeID: typeID, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
+            let left = makeSearchCondition(leftExpression, tableAlias: tableAlias, lineage: lineage, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
+            let right = makeSearchCondition(rightExpression, tableAlias: tableAlias, lineage: lineage, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
             var arguments = left.arguments
             arguments += right.arguments
             return ("(\(left.sql)) OR (\(right.sql))", arguments)
 
         case .not(let innerExpression):
-            let inner = makeSearchCondition(innerExpression, tableAlias: tableAlias, typeName: typeName, typeID: typeID, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
+            let inner = makeSearchCondition(innerExpression, tableAlias: tableAlias, lineage: lineage, fieldIndices: fieldIndices, srsAlias: srsAlias, context: context)
             return ("NOT (\(inner.sql))", inner.arguments)
         }
     }
 
-    // The `qt:` body shared by the name and ID variants — only the type-part
-    // compare differs. Per context: instance rows check enablement (a `query`
-    // row of a matching query type, OR a matching person_query row — the
-    // person clause is inert for non-Person types, same precedent as
-    // `.noQueries`); standard query rows check their own query_type via a
-    // self-contained EXISTS (several surfaces join `query` but not
-    // `query_type`); person_query rows check kind/office.
+    // The `qt:` body shared by the name and ID variants — only how the type
+    // part was matched against the scanned type's lineage differs
+    // (`matchedLineageIndex`; nil = the scanned type is neither the named
+    // type nor one of its extensions, so nothing matches). The query type
+    // must belong to the NAMED type or a type it inherits from — the lineage
+    // up to the match — so `qt:Parent:Q` covers Q's queries on the parent's
+    // and its extensions' instances, and `qt:Parent.ext:Q` covers an
+    // inherited or own Q on that extension's instances only.
+    // Per context: instance rows check enablement (a `query` row of a
+    // matching query type, OR a matching person_query row — the person
+    // clause is inert for non-Person types, same precedent as `.noQueries`);
+    // standard query rows check their own query_type via a self-contained
+    // EXISTS (several surfaces join `query` but not `query_type`);
+    // person_query rows check kind/office.
     nonisolated private func makeQueryTypeCondition(
-        typeCompareSQL: String,
-        typeCompareArguments: StatementArguments,
+        matchedLineageIndex: Int?,
+        lineage: [TypeLineageEntry],
         searchedQueryTypeName: String,
         tableAlias: String,
-        typeID: Int64,
         srsAlias: String,
         context: SearchConditionContext
     ) -> (sql: String, arguments: StatementArguments) {
+        guard let matchedLineageIndex else {
+            return ("0", StatementArguments())
+        }
+        // Type ids, never user text: safe to inline.
+        let ownerTypeIDs = lineage[...matchedLineageIndex].map { String($0.typeID) }.joined(separator: ", ")
+
         switch context {
         case .instances:
             let personPredicate = Self.personQueryTypePredicate(
                 queryTypeName: searchedQueryTypeName,
                 alias: "person_query"
             )
-            var arguments = typeCompareArguments
-            arguments += [typeID, searchedQueryTypeName]
+            var arguments: StatementArguments = [searchedQueryTypeName]
             arguments += personPredicate.arguments
             return (
                 """
-                (\(typeCompareSQL) AND (
+                (
                     EXISTS (
                         SELECT 1
                         FROM query
                         JOIN query_type
                             ON query_type.id = query.query_type_id
                         WHERE query.instance_id = \(tableAlias).id
-                            AND query_type.type_id = ?
+                            AND query_type.type_id IN (\(ownerTypeIDs))
                             AND query_type.name = ? COLLATE NOCASE
                     )
                     OR EXISTS (
@@ -6472,35 +6660,30 @@ struct AppDatabase {
                         WHERE person_query.instance_id = \(tableAlias).id
                             AND \(personPredicate.sql)
                     )
-                ))
+                )
                 """,
                 arguments
             )
 
         case .standardQueries:
-            var arguments = typeCompareArguments
-            arguments += [typeID, searchedQueryTypeName]
             return (
                 """
-                (\(typeCompareSQL) AND EXISTS (
+                EXISTS (
                     SELECT 1
                     FROM query_type
                     WHERE query_type.id = \(srsAlias).query_type_id
-                        AND query_type.type_id = ?
+                        AND query_type.type_id IN (\(ownerTypeIDs))
                         AND query_type.name = ? COLLATE NOCASE
-                ))
+                )
                 """,
-                arguments
+                [searchedQueryTypeName]
             )
 
         case .personQueries:
-            let personPredicate = Self.personQueryTypePredicate(
+            return Self.personQueryTypePredicate(
                 queryTypeName: searchedQueryTypeName,
                 alias: srsAlias
             )
-            var arguments = typeCompareArguments
-            arguments += personPredicate.arguments
-            return ("(\(typeCompareSQL) AND \(personPredicate.sql))", arguments)
         }
     }
 

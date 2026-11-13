@@ -372,8 +372,16 @@ extension FlashcardType {
         isBuiltin && (name == POINTMAP_TYPE_NAME || name == BOUNDARYMAP_TYPE_NAME)
     }
 
-    var isPerson: Bool {
-        isBuiltin && name == PERSON_TYPE_NAME
+    /// The built-in Person type itself, not an extension of it — the type
+    /// that owns the built-in query HTML and the offices.
+    var isBuiltinPerson: Bool {
+        isPerson && !isExtension
+    }
+
+    /// Whether the type can be extended: any ordinary type and Person, but
+    /// not the map types and not an extension (extensions don't nest).
+    var canHaveExtensions: Bool {
+        !isExtension && !isMapType
     }
 
     // SF Symbol + color indicating the type's kind. Shared by the Types tab and

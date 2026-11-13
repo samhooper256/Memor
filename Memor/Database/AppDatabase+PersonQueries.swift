@@ -295,26 +295,27 @@ extension AppDatabase {
 
     // MARK: - Enumeration (search / stacks / study MUST all use this FROM)
 
-    /// The scan target for built-in Person queries: the Person type{N} table
-    /// (so literal:/type:/collection:/id: conditions compile unchanged with
-    /// tableAlias "instance_table") joined to person_query as `pq` (the
-    /// srsAlias for `:new` and interval predicates). Every enumeration surface
-    /// — query search, stack counts, due-day forecasts, study pools — must use
-    /// this fragment with makeQuerySearchConditions(srsAlias: "pq") so they
-    /// never diverge.
-    nonisolated static func personQueryJoinFrom(personTypeID: Int64) -> String {
+    /// The scan target for built-in Person queries of one PERSON-FAMILY type
+    /// — Person itself or one of its extensions (`typeInfo.isPerson`): that
+    /// type's instance rows (so literal:/type:/collection:/id: conditions
+    /// compile unchanged with tableAlias "instance_table") joined to
+    /// person_query as `pq` (the srsAlias for `:new` and interval
+    /// predicates). Every enumeration surface — query search, stack counts,
+    /// due-day forecasts, study pools — must use this fragment with
+    /// makeQuerySearchConditions(srsAlias: "pq") so they never diverge, once
+    /// per person-family type (`personSearchTypeInfos`).
+    nonisolated static func personQueryJoinFrom(typeInfo: InstanceSearchTypeInfo) -> String {
         """
-        "type\(personTypeID)" AS instance_table
+        \(typeInfo.tableSource) AS instance_table
         JOIN person_query AS pq
             ON pq.instance_id = instance_table.id
         """
     }
 
-    /// The Person type's InstanceSearchTypeInfo (field indices + display
-    /// column) for callers that don't already have the full type list.
-    nonisolated func personSearchTypeInfo(db: Database) throws -> InstanceSearchTypeInfo? {
-        guard let personTypeID = try? Self.fetchPersonTypeID(db: db) else { return nil }
-        return try fetchInstanceSearchTypeInfos(db: db).first { $0.typeID == personTypeID }
+    /// The scan targets whose instances are people — Person and each of its
+    /// extensions — for callers that don't already have the full type list.
+    nonisolated func personSearchTypeInfos(db: Database) throws -> [InstanceSearchTypeInfo] {
+        try fetchInstanceSearchTypeInfos(db: db).filter(\.isPerson)
     }
 
     private nonisolated struct PersonQueryScanRow: FetchableRecord, Decodable {
@@ -359,7 +360,7 @@ extension AppDatabase {
                     pq.query_state AS queryState,
                     COALESCE(instance_table."field\(typeInfo.displayFieldIndex)", '') AS displayValue,
                     \(Self.effectivePrioritySQL(srsAlias: "pq")) AS priority
-                FROM \(Self.personQueryJoinFrom(personTypeID: typeInfo.typeID))
+                FROM \(Self.personQueryJoinFrom(typeInfo: typeInfo))
                 WHERE \(searchSQL)
                 ORDER BY displayValue COLLATE NOCASE, pq.instance_id, pq.kind, pq.partnership_id, pq.office_id
                 """,
@@ -403,14 +404,15 @@ extension AppDatabase {
         whereSQL: String,
         additionalArguments: StatementArguments
     ) throws -> [StudyQuery] {
-        guard let typeInfo = try personSearchTypeInfo(db: db) else { return [] }
-        let rows = try fetchPersonQueryScanRows(
-            db: db,
-            typeInfo: typeInfo,
-            parsedQuery: parsedQuery,
-            whereSQL: whereSQL,
-            additionalArguments: additionalArguments
-        )
+        let rows = try personSearchTypeInfos(db: db).flatMap { typeInfo in
+            try fetchPersonQueryScanRows(
+                db: db,
+                typeInfo: typeInfo,
+                parsedQuery: parsedQuery,
+                whereSQL: whereSQL,
+                additionalArguments: additionalArguments
+            )
+        }
         return try rows.map { row in
             try Self.makePersonStudyQuery(
                 db: db,
@@ -521,8 +523,11 @@ extension AppDatabase {
         priority: Int = QUERY_PRIORITY_DEFAULT
     ) throws -> StudyQuery {
         let personTypeID = try fetchPersonTypeID(db: db)
+        // The person's own type: Person, or an extension of it — whose
+        // fields and CSS (after Person's) the built-in queries get too.
+        let instanceTypeID = try fetchTypeID(db: db, instanceID: instanceID) ?? personTypeID
 
-        let fields = try fetchTypeFields(db: db, typeID: personTypeID, inDisplayOrder: true)
+        let fields = try fetchTypeFields(db: db, typeID: instanceTypeID, inDisplayOrder: true)
         guard let row = try Row.fetchOne(
             db,
             sql: "SELECT * FROM \"type\(personTypeID)\" WHERE id = ?",
@@ -530,15 +535,15 @@ extension AppDatabase {
         ) else {
             throw DatabaseError(message: "Person instance not found.")
         }
-        let fieldValuesByName = Dictionary(uniqueKeysWithValues: fields.map { field in
-            (field.name, row["field\(field.fieldIndex)"] as String? ?? "")
-        })
+        let fieldValuesByName = Dictionary(
+            fields.map { field in
+                (field.name, row["field\(field.fieldIndex)"] as String? ?? "")
+            },
+            uniquingKeysWith: { _, last in last }
+        )
         let booleanFieldNames = Set(fields.filter { $0.fieldType == .boolean }.map(\.name))
-        let typeCSS = try String.fetchOne(
-            db,
-            sql: "SELECT css FROM \"type\" WHERE id = ?",
-            arguments: [personTypeID]
-        ) ?? ""
+        let typeCSS = try fetchEffectiveTypeCSS(db: db, typeID: instanceTypeID)
+        let typeName = try fetchCanonicalTypeName(db: db, typeID: instanceTypeID) ?? PERSON_TYPE_NAME
 
         let queryTypeName = try personQueryTypeName(db: db, personID: instanceID, kind: kind, partnershipID: partnershipID, officeID: officeID)
         let questionHTML = try personQuestionHTML(
@@ -557,7 +562,7 @@ extension AppDatabase {
             maxInterval: nil,
             lastAnsweredTimestamp: lastAnsweredTimestamp,
             queryState: queryState,
-            typeName: PERSON_TYPE_NAME,
+            typeName: typeName,
             queryTypeName: queryTypeName,
             questionHTML: questionHTML,
             answerHTML: answerHTML,
@@ -567,7 +572,8 @@ extension AppDatabase {
             personQueryKind: kind,
             personPartnershipID: partnershipID,
             personOfficeID: officeID,
-            priority: priority
+            priority: priority,
+            isPerson: true
         )
     }
 
@@ -614,8 +620,10 @@ extension AppDatabase {
     /// edited person as .person-self. SRS state is zeroed — the preview is
     /// about content. `partnerIndex` addresses relations.partners exactly for
     /// .childrenWith; `officeIndex` addresses relations.offices exactly for
-    /// .office.
+    /// .office. `typeID` is the draft's type — Person, or an extension of
+    /// it, whose fields and CSS the preview then gets.
     func fetchPersonDraftPreview(
+        typeID: Int64,
         kind: PersonQueryKind,
         relations: PersonRelationsDraft,
         partnerIndex: Int?,
@@ -625,16 +633,13 @@ extension AppDatabase {
     ) throws -> StudyQuery {
         try dbQueue.read { db in
             let personTypeID = try Self.fetchPersonTypeID(db: db)
-            let booleanFieldNames = Set(try String.fetchAll(
-                db,
-                sql: "SELECT name FROM field WHERE type_id = ? AND field_type = 'boolean'",
-                arguments: [personTypeID]
-            ))
-            let typeCSS = try String.fetchOne(
-                db,
-                sql: "SELECT css FROM \"type\" WHERE id = ?",
-                arguments: [personTypeID]
-            ) ?? ""
+            let booleanFieldNames = Set(
+                try Self.fetchTypeFields(db: db, typeID: typeID)
+                    .filter { $0.fieldType == .boolean }
+                    .map(\.name)
+            )
+            let typeCSS = try Self.fetchEffectiveTypeCSS(db: db, typeID: typeID)
+            let typeName = try Self.fetchCanonicalTypeName(db: db, typeID: typeID) ?? PERSON_TYPE_NAME
             let selfName = try Self.personDraftDisplayName(
                 db: db, personTypeID: personTypeID, fieldValuesByName: fieldValuesByName
             )
@@ -804,7 +809,7 @@ extension AppDatabase {
                 maxInterval: nil,
                 lastAnsweredTimestamp: nil,
                 queryState: .zero,
-                typeName: PERSON_TYPE_NAME,
+                typeName: typeName,
                 queryTypeName: queryTypeName,
                 questionHTML: questionHTML,
                 answerHTML: uniteQuestionAndAnswerWithDefaultSeparator(
@@ -816,7 +821,8 @@ extension AppDatabase {
                 booleanFieldNames: booleanFieldNames,
                 personQueryKind: kind,
                 personPartnershipID: draftPartner?.partnershipID,
-                personOfficeID: draftOffice?.officeID
+                personOfficeID: draftOffice?.officeID,
+                isPerson: true
             )
         }
     }

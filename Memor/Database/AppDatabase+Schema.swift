@@ -19,8 +19,32 @@ extension AppDatabase {
                     description TEXT,
                     css TEXT,
                     is_builtin INTEGER NOT NULL DEFAULT 0,
-                    is_pinned INTEGER NOT NULL DEFAULT 0
+                    is_pinned INTEGER NOT NULL DEFAULT 0,
+                    parent_type_id INTEGER REFERENCES "type"(id)
                 ) STRICT
+                """)
+
+            // Type extensions (added November 2026): a type row with a
+            // parent_type_id is an EXTENSION of that type — its own `name` is
+            // the part after the period of its canonical "Parent.name", its
+            // `css` is applied after the parent's, and its field/query_type
+            // rows are additions to the parent's. Extensions don't nest (the
+            // parent is always an ordinary type or Person, never a map type
+            // or another extension). An extension has NO type{N} table: its
+            // instances are rows of the PARENT's table, and its fields are
+            // extra columns there (field_index is unique across the parent
+            // and all its extensions) — see AppDatabase+TypeExtensions.swift.
+            // Self-applies to older databases; every existing type stays an
+            // ordinary type.
+            let typeColumns = try Row.fetchAll(db, sql: "PRAGMA table_info(\"type\")")
+                .map { $0["name"] as String }
+            if !typeColumns.contains("parent_type_id") {
+                try db.execute(sql: """
+                    ALTER TABLE "type" ADD COLUMN parent_type_id INTEGER REFERENCES "type"(id)
+                    """)
+            }
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_type_parent ON "type"(parent_type_id)
                 """)
 
             try db.execute(sql: """
@@ -69,6 +93,14 @@ extension AppDatabase {
                     type_id INTEGER REFERENCES "type"(id),
                     priority INTEGER NOT NULL DEFAULT 1 CHECK (priority BETWEEN 1 AND 10)
                 ) STRICT
+                """)
+
+            // A type family (a type plus its extensions) shares one type{N}
+            // table, so scanning one member's instances filters that table by
+            // instance_id_type_id.type_id — this index makes that a lookup.
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_instance_type
+                    ON instance_id_type_id(type_id)
                 """)
 
             try db.execute(sql: """

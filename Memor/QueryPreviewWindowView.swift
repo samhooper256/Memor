@@ -209,6 +209,7 @@ struct QueryPreviewWindowView: View {
                         return
                     }
                     baseQuery = try appDatabase.fetchPersonDraftPreview(
+                        typeID: snapshot.typeID,
                         kind: kind,
                         relations: relations,
                         partnerIndex: partnerIndex,

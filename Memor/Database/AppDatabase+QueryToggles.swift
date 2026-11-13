@@ -43,6 +43,8 @@ extension AppDatabase {
 
             case .standard:
                 guard let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID) else { return [] }
+                // For an instance of a type extension: the parent's query
+                // types first, then the extension's own (as in the editor).
                 var toggles = try Row.fetchAll(
                     db,
                     sql: """
@@ -51,9 +53,10 @@ extension AppDatabase {
                         LEFT JOIN query AS q
                             ON q.query_type_id = qt.id AND q.instance_id = ?
                         WHERE qt.type_id = ?
-                        ORDER BY qt.name COLLATE NOCASE, qt.id
+                            OR qt.type_id = (SELECT parent_type_id FROM "type" WHERE id = ?)
+                        ORDER BY (qt.type_id = ?), qt.name COLLATE NOCASE, qt.id
                         """,
-                    arguments: [instanceID, typeID]
+                    arguments: [instanceID, typeID, typeID, typeID]
                 ).map { row in
                     QueryTypeToggle(
                         target: QueryTarget(instanceID: instanceID, queryTypeID: row["id"], isReverse: false, kind: .standard),
@@ -61,7 +64,7 @@ extension AppDatabase {
                         isEnabled: row["is_enabled"]
                     )
                 }
-                guard try typeID == Self.fetchPersonTypeID(db: db) else { return toggles }
+                guard try Self.isPersonFamilyType(db: db, typeID: typeID) else { return toggles }
 
                 let infos = try Self.fetchPersonBuiltinQueryInfos(db: db, instanceID: instanceID)
                 let sections: [(PersonQueryKind) -> Bool] = [
@@ -108,13 +111,16 @@ extension AppDatabase {
         try dbQueue.write { db in
             switch target.kind {
             case .standard:
-                // Only a query type of the instance's own type.
+                // Only a query type of the instance's own type — or, for an
+                // instance of a type extension, of the parent type.
                 try db.execute(
                     sql: """
                         INSERT OR IGNORE INTO query (instance_id, query_type_id)
                         SELECT i.instance_id, qt.id
                         FROM instance_id_type_id AS i
-                        JOIN query_type AS qt ON qt.type_id = i.type_id
+                        JOIN "type" AS t ON t.id = i.type_id
+                        JOIN query_type AS qt
+                            ON qt.type_id = t.id OR qt.type_id = t.parent_type_id
                         WHERE i.instance_id = ? AND qt.id = ?
                         """,
                     arguments: [target.instanceID, target.queryTypeID]

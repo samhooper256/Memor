@@ -13,15 +13,41 @@ nonisolated let POINTMAP_TYPE_NAME = "PointMap"
 nonisolated let BOUNDARYMAP_TYPE_NAME = "BoundaryMap"
 nonisolated let PERSON_TYPE_NAME = "Person"
 
+/// The separator between a parent type's name and an extension's own name in
+/// the extension's canonical name ("Parent.name"). Type and extension names
+/// may not contain it.
+nonisolated let TYPE_EXTENSION_NAME_SEPARATOR: Character = "."
+
 struct FlashcardType: Identifiable, FetchableRecord, Decodable, Hashable {
     let id: Int64
+    /// The CANONICAL name: a type's own name, or "Parent.name" for a type
+    /// extension. It is what every list shows and what `type:` / `qt:` match.
     let name: String
     let description: String
+    /// The type's OWN CSS. An extension's instances render with the parent's
+    /// CSS followed by this (see `AppDatabase.fetchEffectiveTypeCSS`).
     let css: String
     let isBuiltin: Bool
+    /// Instances of exactly this type — a parent's count leaves out its
+    /// extensions' instances.
     let instanceCount: Int
     /// The Instances sidebar's pin: pinned types list first there.
     var isPinned: Bool = false
+    /// A type extension's parent type; nil for an ordinary type.
+    var parentTypeID: Int64? = nil
+    /// A type extension's own name (the part after the period); nil for an
+    /// ordinary type.
+    var extensionName: String? = nil
+    /// Whether instances of this type are people: the built-in Person type
+    /// or an extension of it.
+    var isPerson: Bool = false
+
+    /// A type extension: an extended version of `parentTypeID`'s type, with
+    /// its own additional fields, query types and CSS.
+    var isExtension: Bool { parentTypeID != nil }
+
+    /// The name without the parent prefix — what a rename edits.
+    var ownName: String { extensionName ?? name }
 }
 
 // Per-instance marker size for a PointMap. Medium == the historical fixed size.
@@ -246,8 +272,11 @@ struct CollectionInstanceSummary: Identifiable, Hashable {
 
 struct InstanceSearchSection: Identifiable, Hashable {
     let typeID: Int64
+    /// The canonical type name ("Parent.name" for a type extension).
     let typeName: String
     let instances: [InstanceSearchResult]
+    /// The Person type or an extension of it.
+    var isPerson: Bool = false
 
     var id: Int64 { typeID }
 }
@@ -259,8 +288,11 @@ struct InstanceSearchResult: Identifiable, Hashable {
 
 struct QuerySearchSection: Identifiable, Hashable {
     let typeID: Int64
+    /// The canonical type name ("Parent.name" for a type extension).
     let typeName: String
     let queries: [QuerySearchResult]
+    /// The Person type or an extension of it.
+    var isPerson: Bool = false
 
     var id: Int64 { typeID }
 }
@@ -548,6 +580,9 @@ struct StudyQuery: Identifiable, Hashable {
     // EFFECTIVE study priority: max(the query's own priority, its instance's).
     // Set by the Study bucket loaders; previews leave the default.
     var priority: Int = QUERY_PRIORITY_DEFAULT
+    // Whether the instance is a person — of the built-in Person type or an
+    // extension of it (whose `typeName` is "Person.name").
+    var isPerson: Bool = false
 
     var id: String {
         if let personQueryKind {
@@ -607,7 +642,8 @@ struct StudyQuery: Identifiable, Hashable {
             personQueryKind: personQueryKind,
             personPartnershipID: personPartnershipID,
             personOfficeID: personOfficeID,
-            priority: priority
+            priority: priority,
+            isPerson: isPerson
         )
     }
 
@@ -642,7 +678,8 @@ struct StudyQuery: Identifiable, Hashable {
             personQueryKind: personQueryKind,
             personPartnershipID: personPartnershipID,
             personOfficeID: personOfficeID,
-            priority: priority
+            priority: priority,
+            isPerson: isPerson
         )
     }
 

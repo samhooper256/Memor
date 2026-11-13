@@ -40,45 +40,55 @@ extension AppDatabase {
     /// outcome is row-dependent.
     ///
     /// Sound because the only folded leaves compile to row-independent SQL:
-    /// `.type`/`.typeID` become bound-constant compares (or, for `.typeID` in
-    /// the map builders, an uncorrelated constant subquery — nil `typeID`
-    /// defers those to SQL), and `.new` becomes the constant `0` in the map
+    /// `.type`/`.typeID` become constants (or, for `.typeID` in the map
+    /// builders, an uncorrelated constant subquery — nil `typeIDs` defers
+    /// those to SQL), and `.new` becomes the constant `0` in the map
     /// condition builders. `qt:`
-    /// folds only its type part (a bound-constant compare in every builder);
+    /// folds only its type part (a constant in every builder);
     /// a type match returns nil because the query-type part (name/kind/office/
-    /// direction) is row-dependent. `typeID` is the scanned type's row ID when
-    /// known (nil for the map scans — the numeric `qt:` variant then falls
-    /// back to its SQL `is_builtin` EXISTS instead of pruning). Unknown
-    /// over-approximates {true, false, NULL}, and the Kleene connectives below
-    /// agree with SQL three-valued logic on the known cases.
+    /// direction) is row-dependent.
+    ///
+    /// `typeNames` / `typeIDs` are the scan target's LINEAGE, root first (see
+    /// InstanceSearchTypeInfo): a type component matches when it names ANY
+    /// entry, so a type extension's scan also answers to its parent's name
+    /// and id. `typeIDs` is nil when the row ids aren't known (the map scans
+    /// — the numeric `qt:` variant then falls back to its SQL `is_builtin`
+    /// EXISTS instead of pruning). Unknown over-approximates {true, false,
+    /// NULL}, and the Kleene connectives below agree with SQL three-valued
+    /// logic on the known cases.
     nonisolated static func staticTruthValue(
         of expression: SearchExpression?,
-        typeName: String,
-        typeID: Int64?,
+        typeNames: [String],
+        typeIDs: [Int64]?,
         newIsAlwaysFalse: Bool
     ) -> Bool? {
         guard let expression else { return true }
+
+        func matchesTypeName(_ searchedTypeName: String) -> Bool {
+            typeNames.contains { sqliteNocaseEquals($0, searchedTypeName) }
+        }
 
         func evaluate(_ expression: SearchExpression) -> Bool? {
             switch expression {
             case .literal, .collection, .collectionID, .id, .noQueries:
                 return nil
             case .office:
-                // Office holdings exist only on Person instances (every write
-                // path goes through savePersonInstance), so any other scan
-                // target provably matches nothing; for Person the named
-                // office's holders are row-dependent.
-                return sqliteNocaseEquals(typeName, PERSON_TYPE_NAME) ? nil : false
+                // Office holdings exist only on people — instances of Person
+                // or of one of its extensions (every write path goes through
+                // savePersonInstance) — so any other scan target provably
+                // matches nothing; for those the named office's holders are
+                // row-dependent. (The root of a lineage comes first.)
+                return typeNames.first.map { sqliteNocaseEquals($0, PERSON_TYPE_NAME) } == true ? nil : false
             case .type(let searchedTypeName):
-                return sqliteNocaseEquals(typeName, searchedTypeName)
+                return matchesTypeName(searchedTypeName)
             case .typeID(let searchedTypeID):
-                guard let typeID else { return nil }
-                return typeID == searchedTypeID
+                guard let typeIDs else { return nil }
+                return typeIDs.contains(searchedTypeID)
             case .queryType(let searchedTypeName, _):
-                return sqliteNocaseEquals(typeName, searchedTypeName) ? nil : false
+                return matchesTypeName(searchedTypeName) ? nil : false
             case .queryTypeID(let searchedTypeID, _):
-                guard let typeID else { return nil }
-                return typeID == searchedTypeID ? nil : false
+                guard let typeIDs else { return nil }
+                return typeIDs.contains(searchedTypeID) ? nil : false
             case .new:
                 return newIsAlwaysFalse ? false : nil
             case .and(let left, let right):
@@ -99,6 +109,20 @@ extension AppDatabase {
         }
 
         return evaluate(expression)
+    }
+
+    /// `staticTruthValue` for a type scan target (standard `query` rows or
+    /// its person_query rows): the type's lineage names and ids.
+    nonisolated static func staticTruthValue(
+        of expression: SearchExpression?,
+        typeInfo: InstanceSearchTypeInfo
+    ) -> Bool? {
+        staticTruthValue(
+            of: expression,
+            typeNames: typeInfo.lineage.map(\.typeName),
+            typeIDs: typeInfo.lineage.map(\.typeID),
+            newIsAlwaysFalse: false
+        )
     }
 
     /// One search expression shared by every stack whose search parses to it
@@ -251,14 +275,16 @@ extension AppDatabase {
                 }
             }
 
-            // Standard object/node types.
-            for typeInfo in try fetchInstanceSearchTypeInfos(db: db) {
+            // Standard object/node types (each type extension is its own
+            // scan target).
+            let typeInfos = try fetchInstanceSearchTypeInfos(db: db)
+            for typeInfo in typeInfos {
                 let fromClause = """
-                    FROM "type\(typeInfo.typeID)" AS instance_table
+                    FROM \(typeInfo.tableSource) AS instance_table
                     JOIN query
                         ON query.instance_id = instance_table.id
                     """
-                switch Self.staticTruthValue(of: expression, typeName: typeInfo.typeName, typeID: typeInfo.typeID, newIsAlwaysFalse: false) {
+                switch Self.staticTruthValue(of: expression, typeInfo: typeInfo) {
                 case .some(false):
                     continue
                 case .some(true):
@@ -273,13 +299,14 @@ extension AppDatabase {
                 }
             }
 
-            // Built-in Person relationship queries (the standard loop above
-            // already covers Person's user-defined queries via `query`).
-            if let personTypeInfo = try personSearchTypeInfo(db: db) {
+            // Built-in Person relationship queries, for Person and each of
+            // its extensions (the standard loop above already covers their
+            // user-defined queries via `query`).
+            for personTypeInfo in typeInfos where personTypeInfo.isPerson {
                 let personFrom = """
-                    FROM \(Self.personQueryJoinFrom(personTypeID: personTypeInfo.typeID))
+                    FROM \(Self.personQueryJoinFrom(typeInfo: personTypeInfo))
                     """
-                switch Self.staticTruthValue(of: expression, typeName: PERSON_TYPE_NAME, typeID: personTypeInfo.typeID, newIsAlwaysFalse: false) {
+                switch Self.staticTruthValue(of: expression, typeInfo: personTypeInfo) {
                 case .some(false):
                     break
                 case .some(true):
@@ -301,7 +328,7 @@ extension AppDatabase {
                 JOIN pointmap_instance AS pi
                     ON pi.instance_id = pp.instance_id
                 """
-            switch Self.staticTruthValue(of: expression, typeName: POINTMAP_TYPE_NAME, typeID: nil, newIsAlwaysFalse: true) {
+            switch Self.staticTruthValue(of: expression, typeNames: [POINTMAP_TYPE_NAME], typeIDs: nil, newIsAlwaysFalse: true) {
             case .some(false):
                 break
             case .some(true):
@@ -319,7 +346,7 @@ extension AppDatabase {
                 JOIN boundary AS b
                     ON b.id = bq.boundary_id
                 """
-            switch Self.staticTruthValue(of: expression, typeName: BOUNDARYMAP_TYPE_NAME, typeID: nil, newIsAlwaysFalse: true) {
+            switch Self.staticTruthValue(of: expression, typeNames: [BOUNDARYMAP_TYPE_NAME], typeIDs: nil, newIsAlwaysFalse: true) {
             case .some(false):
                 break
             case .some(true):
@@ -404,12 +431,7 @@ extension AppDatabase {
         for typeInfo in typeInfos {
             var includedGroups: [(groupIndex: Int, sql: String, arguments: StatementArguments)] = []
             for (groupIndex, expression) in groups.enumerated() {
-                switch Self.staticTruthValue(
-                    of: expression,
-                    typeName: typeInfo.typeName,
-                    typeID: typeInfo.typeID,
-                    newIsAlwaysFalse: false
-                ) {
+                switch Self.staticTruthValue(of: expression, typeInfo: typeInfo) {
                 case .some(false):
                     continue
                 case .some(true):
@@ -427,7 +449,7 @@ extension AppDatabase {
             try addBatchedCategoryCounts(
                 db: db,
                 fromClause: """
-                    FROM "type\(typeInfo.typeID)" AS instance_table
+                    FROM \(typeInfo.tableSource) AS instance_table
                     JOIN query
                         ON query.instance_id = instance_table.id
                     """,
@@ -438,18 +460,13 @@ extension AppDatabase {
             )
         }
 
-        // Built-in Person relationship queries (Person's user-defined queries
-        // are already counted by the standard loop — different tables, no
-        // double counting).
-        if let personTypeInfo = try personSearchTypeInfo(db: db) {
+        // Built-in Person relationship queries, for Person and each of its
+        // extensions (their user-defined queries are already counted by the
+        // standard loop — different tables, no double counting).
+        for personTypeInfo in typeInfos where personTypeInfo.isPerson {
             var personGroups: [(groupIndex: Int, sql: String, arguments: StatementArguments)] = []
             for (groupIndex, expression) in groups.enumerated() {
-                switch Self.staticTruthValue(
-                    of: expression,
-                    typeName: PERSON_TYPE_NAME,
-                    typeID: personTypeInfo.typeID,
-                    newIsAlwaysFalse: false
-                ) {
+                switch Self.staticTruthValue(of: expression, typeInfo: personTypeInfo) {
                 case .some(false):
                     continue
                 case .some(true):
@@ -467,7 +484,7 @@ extension AppDatabase {
             try addBatchedCategoryCounts(
                 db: db,
                 fromClause: """
-                    FROM \(Self.personQueryJoinFrom(personTypeID: personTypeInfo.typeID))
+                    FROM \(Self.personQueryJoinFrom(typeInfo: personTypeInfo))
                     """,
                 srsAlias: "pq",
                 includedGroups: personGroups,
@@ -481,8 +498,8 @@ extension AppDatabase {
         for (groupIndex, expression) in groups.enumerated() {
             switch Self.staticTruthValue(
                 of: expression,
-                typeName: POINTMAP_TYPE_NAME,
-                typeID: nil,
+                typeNames: [POINTMAP_TYPE_NAME],
+                typeIDs: nil,
                 newIsAlwaysFalse: true
             ) {
             case .some(false):
@@ -502,8 +519,8 @@ extension AppDatabase {
 
             switch Self.staticTruthValue(
                 of: expression,
-                typeName: BOUNDARYMAP_TYPE_NAME,
-                typeID: nil,
+                typeNames: [BOUNDARYMAP_TYPE_NAME],
+                typeIDs: nil,
                 newIsAlwaysFalse: true
             ) {
             case .some(false):

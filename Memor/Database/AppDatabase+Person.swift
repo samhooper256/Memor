@@ -231,8 +231,10 @@ extension AppDatabase {
     func fetchPersonEditorData(instanceID: Int64) throws -> PersonEditorData {
         let base = try fetchInstanceEditorData(instanceID: instanceID)
         return try dbQueue.read { db in
+            // A person: an instance of Person or of one of its extensions
+            // (whose row is in the Person table too).
             let personTypeID = try Self.fetchPersonTypeID(db: db)
-            guard base.typeID == personTypeID else {
+            guard try Self.fetchRootTypeID(db: db, typeID: base.typeID) == personTypeID else {
                 throw DatabaseError(message: "Instance \(instanceID) is not a Person.")
             }
 
@@ -443,8 +445,15 @@ extension AppDatabase {
     /// UI editor and both MCP paths do); building a PersonRelationsDraft from
     /// scratch for an existing person would wipe their relationships AND
     /// office holdings (deleting per-office SRS and succession links).
+    ///
+    /// `typeID` is the type of a NEW person — Person (the default) or one of
+    /// its extensions; an existing person keeps their type. An extended
+    /// person's row is in the Person table like everyone's, with the
+    /// extension's fields as extra columns, so `fieldValuesByFieldID` covers
+    /// Person's fields and the extension's alike.
     func savePersonInstance(
         instanceID: Int64?,
+        typeID newInstanceTypeID: Int64? = nil,
         fieldValuesByFieldID: [Int64: String],
         queryTypeIDs: Set<Int64>,
         relations: PersonRelationsDraft,
@@ -454,7 +463,23 @@ extension AppDatabase {
         try dbQueue.write { db in
             let personTypeID = try Self.fetchPersonTypeID(db: db)
 
-            let fields = try Self.fetchTypeFields(db: db, typeID: personTypeID)
+            // The person's own type: Person or an extension of it.
+            let instanceTypeID: Int64
+            if let instanceID {
+                guard let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID),
+                      try Self.isPersonFamilyType(db: db, typeID: typeID) else {
+                    throw DatabaseError(message: "Instance \(instanceID) is not a Person.")
+                }
+                instanceTypeID = typeID
+            } else {
+                instanceTypeID = newInstanceTypeID ?? personTypeID
+                guard try Self.isPersonFamilyType(db: db, typeID: instanceTypeID) else {
+                    throw DatabaseError(message: "Type \(instanceTypeID) is not Person or an extension of it.")
+                }
+            }
+
+            // Person's fields, then the extension's own.
+            let fields = try Self.fetchTypeFields(db: db, typeID: instanceTypeID)
             guard let sexField = fields.first(where: { $0.fieldType == .sex }) else {
                 throw DatabaseError(message: "The Person type is missing its Sex field.")
             }
@@ -463,10 +488,6 @@ extension AppDatabase {
             let personID: Int64
             let oldSex: String
             if let instanceID {
-                let typeID = try Self.fetchTypeID(db: db, instanceID: instanceID)
-                guard typeID == personTypeID else {
-                    throw DatabaseError(message: "Instance \(instanceID) is not a Person.")
-                }
                 personID = instanceID
                 oldSex = try Self.fetchPersonSex(db: db, personTypeID: personTypeID, instanceID: instanceID)
 
@@ -480,16 +501,12 @@ extension AppDatabase {
                     arguments: StatementArguments(arguments)!
                 )
 
-                // Sync user-defined query rows to the requested set.
+                // Sync user-defined query rows to the requested set (Person's
+                // query types and, for an extended person, the extension's).
                 let currentQueryTypeIDs = Set(try Int64.fetchAll(
                     db,
-                    sql: """
-                        SELECT query.query_type_id
-                        FROM query
-                        JOIN query_type ON query_type.id = query.query_type_id
-                        WHERE query.instance_id = ? AND query_type.type_id = ?
-                        """,
-                    arguments: [personID, personTypeID]
+                    sql: "SELECT query_type_id FROM query WHERE instance_id = ?",
+                    arguments: [personID]
                 ))
                 for queryTypeID in queryTypeIDs.subtracting(currentQueryTypeIDs).sorted() {
                     try db.execute(
@@ -506,7 +523,7 @@ extension AppDatabase {
             } else {
                 try db.execute(
                     sql: "INSERT INTO instance_id_type_id (type_id) VALUES (?)",
-                    arguments: [personTypeID]
+                    arguments: [instanceTypeID]
                 )
                 personID = db.lastInsertedRowID
                 oldSex = "Male"
@@ -1986,7 +2003,8 @@ extension AppDatabase {
                 db,
                 sql: """
                     SELECT COUNT(*) FROM instance_id_type_id i
-                    WHERE i.instance_id IN (\(idList)) AND i.type_id = ?
+                    WHERE i.instance_id IN (\(idList))
+                      AND i.type_id IN (SELECT id FROM "type" WHERE id = ? OR parent_type_id = ?)
                       AND (
                         EXISTS (SELECT 1 FROM person_partnership pp
                                 WHERE (pp.a_id = i.instance_id AND pp.b_id IS NOT NULL) OR pp.b_id = i.instance_id)
@@ -2007,7 +2025,7 @@ extension AppDatabase {
                                       OR po_succ.instance_id = i.instance_id)
                       )
                     """,
-                arguments: [personTypeID]
+                arguments: [personTypeID, personTypeID]
             ) ?? 0
         }
     }
