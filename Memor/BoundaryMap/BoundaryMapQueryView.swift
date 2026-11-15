@@ -17,6 +17,14 @@ import CoreLocation
 import MapKit
 import SwiftUI
 
+/// How a highlighted boundary is drawn: a purple border around a translucent
+/// purple fill. Study's queried (or hovered) boundary, and — so the two read
+/// alike — the boundaries selected in the BoundaryMap editor's list.
+enum BoundaryHighlightStyle {
+    static let strokeColor = NSColor.systemPurple
+    static let fillColor = NSColor.systemPurple.withAlphaComponent(0.35)
+}
+
 struct BoundaryMapQueryView: View {
     let payload: BoundaryMapStudyPayload
     var revealName: Bool
@@ -335,9 +343,9 @@ private struct BoundaryMapMKMapView: NSViewRepresentable {
                 if appliedFillState[ObjectIdentifier(renderer)] == filled { continue }
                 appliedFillState[ObjectIdentifier(renderer)] = filled
                 renderer.fillColor = filled
-                    ? NSColor.systemPurple.withAlphaComponent(0.35)
+                    ? BoundaryHighlightStyle.fillColor
                     : .clear
-                renderer.strokeColor = filled ? .systemPurple : strokeColor(for: polygonBoundaryID)
+                renderer.strokeColor = filled ? BoundaryHighlightStyle.strokeColor : strokeColor(for: polygonBoundaryID)
                 renderer.setNeedsDisplay()
             }
         }
@@ -360,10 +368,10 @@ private struct BoundaryMapMKMapView: NSViewRepresentable {
                 let renderer = MKPolygonRenderer(polygon: polygon)
                 let polygonBoundaryID = Int64(polygon.title ?? "") ?? 0
                 let filled = isFilled(boundaryID: polygonBoundaryID)
-                renderer.strokeColor = filled ? .systemPurple : strokeColor(for: polygonBoundaryID)
+                renderer.strokeColor = filled ? BoundaryHighlightStyle.strokeColor : strokeColor(for: polygonBoundaryID)
                 renderer.lineWidth = 1.5
                 renderer.fillColor = filled
-                    ? NSColor.systemPurple.withAlphaComponent(0.35)
+                    ? BoundaryHighlightStyle.fillColor
                     : .clear
                 appliedFillState[ObjectIdentifier(renderer)] = filled
                 return renderer

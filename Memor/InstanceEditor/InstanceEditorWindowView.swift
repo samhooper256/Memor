@@ -1498,13 +1498,26 @@ struct InstanceEditorWindowView: View {
             MapReader { proxy in
                 ZStack {
                     Map(position: $draft.boundaryMapCameraPosition) {
-                        ForEach(boundaryMapDisplayEntries, id: \.id) { entry in
+                        // The boundaries selected in the list on the right are
+                        // highlighted as Study highlights the queried one — a
+                        // purple border around a translucent purple fill
+                        // (BoundaryHighlightStyle); the rest keep their own
+                        // border color.
+                        ForEach(boundaryMapEntriesInDrawOrder, id: \.id) { entry in
                             if let geo = boundaryMapGeometriesByBoundaryID[entry.boundaryID] {
+                                let isSelected = boundaryMapListSelection.contains(entry.ref)
                                 ForEach(Array(geo.geometry.rings.enumerated()), id: \.offset) { _, polygonRings in
                                     if let outer = polygonRings.first, outer.count >= 3 {
                                         MapPolygon(coordinates: outer.map(\.clLocation))
-                                            .foregroundStyle(.clear)
-                                            .stroke(geo.color.swiftUIColor, lineWidth: 1.5)
+                                            .foregroundStyle(isSelected
+                                                ? Color(nsColor: BoundaryHighlightStyle.fillColor)
+                                                : Color.clear)
+                                            .stroke(
+                                                isSelected
+                                                    ? Color(nsColor: BoundaryHighlightStyle.strokeColor)
+                                                    : geo.color.swiftUIColor,
+                                                lineWidth: 1.5
+                                            )
                                     }
                                 }
                             }
@@ -1755,6 +1768,16 @@ struct InstanceEditorWindowView: View {
                 return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
             }
         }
+    }
+
+    /// The map's draw order: the unselected boundaries, then the ones
+    /// selected in the list — drawn last so a highlighted boundary's border
+    /// and fill sit on top of its neighbours' borders.
+    private var boundaryMapEntriesInDrawOrder: [BoundaryMapDisplayEntry] {
+        let entries = boundaryMapDisplayEntries
+        guard !boundaryMapListSelection.isEmpty else { return entries }
+        return entries.filter { !boundaryMapListSelection.contains($0.ref) }
+            + entries.filter { boundaryMapListSelection.contains($0.ref) }
     }
 
     private var boundaryMapGeometriesByBoundaryID: [Int64: BoundaryGeometry] {
