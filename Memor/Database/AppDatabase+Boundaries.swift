@@ -200,7 +200,14 @@ extension AppDatabase {
                         bs.name AS name,
                         bs.is_builtin AS is_builtin,
                         bs.created_at AS created_at,
-                        (SELECT COUNT(*) FROM boundary WHERE boundary_set_id = bs.id) AS boundary_count
+                        (SELECT COUNT(*) FROM boundary WHERE boundary_set_id = bs.id) AS boundary_count,
+                        (
+                            SELECT COALESCE(SUM(counted.point_count), 0)
+                            FROM boundary AS b
+                            JOIN boundary_point_count AS counted
+                                ON counted.boundary_id = b.id
+                            WHERE b.boundary_set_id = bs.id
+                        ) AS point_count
                     FROM boundary_set AS bs
                     ORDER BY bs.is_builtin DESC, bs.name COLLATE NOCASE
                     """
@@ -211,7 +218,8 @@ extension AppDatabase {
                     name: row["name"] as String? ?? "",
                     isBuiltin: ((row["is_builtin"] as Int64?) ?? 0) != 0,
                     createdAt: row["created_at"] as Int64? ?? 0,
-                    boundaryCount: row["boundary_count"] as Int? ?? 0
+                    boundaryCount: row["boundary_count"] as Int? ?? 0,
+                    pointCount: row["point_count"] as Int? ?? 0
                 )
             }
         }
@@ -585,9 +593,27 @@ extension AppDatabase {
                     """,
                 arguments: [setID, feature.name, bytes]
             )
-            ids.append(db.lastInsertedRowID)
+            let boundaryID = db.lastInsertedRowID
+            // The boundary's point count, kept beside it (see the
+            // boundary_point_count table) for Manage Boundaries' per-set
+            // totals. The geometry never changes, so this is its only write.
+            try db.execute(
+                sql: "INSERT INTO boundary_point_count (boundary_id, point_count) VALUES (?, ?)",
+                arguments: [boundaryID, Self.pointCount(ofMultiPolygon: feature.multiPolygonCoordinates)]
+            )
+            ids.append(boundaryID)
         }
         return ids
+    }
+
+    /// How many points a MultiPolygon has: its coordinate pairs over every
+    /// ring of every polygon, each ring's repeated closing point included —
+    /// the same count the launch-time backfill takes in SQL
+    /// (`backfillBoundaryPointCounts`).
+    static func pointCount(ofMultiPolygon coordinates: [[[[Double]]]]) -> Int {
+        coordinates.reduce(0) { total, polygon in
+            total + polygon.reduce(0) { $0 + $1.count }
+        }
     }
 
     /// The shape stored in `boundary.geometry_json`: always a MultiPolygon,

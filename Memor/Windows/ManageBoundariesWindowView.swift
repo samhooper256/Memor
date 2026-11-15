@@ -457,6 +457,12 @@ private struct BoundarySetCard: View {
         return "\(set.boundaryCount) \(noun)"
     }
 
+    /// The set's total points, over all its boundaries (not narrowed by a
+    /// search, unlike the boundary count beside it).
+    private var pointCountText: String {
+        "\(set.pointCount.formatted()) \(set.pointCount == 1 ? "point" : "points")"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -496,6 +502,11 @@ private struct BoundarySetCard: View {
                 Text(countText)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+
+                Text(pointCountText)
+                    .font(.subheadline)
+                    .foregroundStyle(.blue)
+                    .help("The total number of points in this set's boundaries")
 
                 if set.isBuiltin {
                     Text("Built-in")

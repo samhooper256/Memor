@@ -492,6 +492,9 @@ struct BoundarySet: Identifiable, Hashable {
     let isBuiltin: Bool
     let createdAt: Int64
     let boundaryCount: Int
+    /// The points (coordinate pairs) in all of the set's boundaries together
+    /// — summed from `boundary_point_count`.
+    var pointCount: Int = 0
 }
 
 // The border color a boundary renders with when it is not the current query's

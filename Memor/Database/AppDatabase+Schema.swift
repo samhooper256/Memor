@@ -283,6 +283,25 @@ extension AppDatabase {
                     ON boundary(boundary_set_id)
                 """)
 
+            // How many points (coordinate pairs, over every ring of every
+            // polygon — each ring's repeated closing point included) a
+            // boundary's geometry has; Manage Boundaries totals them per set
+            // (added November 2026). A side table rather than a column on
+            // `boundary`: a column there would sit AFTER geometry_json in the
+            // row, and reading a value stored behind a blob of that size
+            // means walking the blob's overflow pages — megabytes of I/O per
+            // set total. Written with the boundary (insertBoundaries), gone
+            // with it (cascade); the geometry never changes after upload, so
+            // neither does the count.
+            try db.execute(sql: """
+                CREATE TABLE IF NOT EXISTS boundary_point_count (
+                    boundary_id INTEGER PRIMARY KEY
+                        REFERENCES boundary(id) ON DELETE CASCADE,
+                    point_count INTEGER NOT NULL
+                ) STRICT
+                """)
+            try backfillBoundaryPointCounts(db: db)
+
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS pointmap_boundary (
                     instance_id INTEGER NOT NULL
@@ -884,6 +903,45 @@ extension AppDatabase {
             // Runs on every launch; early-returns when a built-in set already
             // exists, so this is effectively one-shot per database.
             try seedBuiltinCountryBoundaries(in: db)
+        }
+    }
+
+    /// Counts the points of every boundary that has no boundary_point_count
+    /// row yet — the boundaries that predate the table, on the first launch
+    /// with it — in SQL, straight from the stored GeoJSON (the stored shape
+    /// is always `{"type": "MultiPolygon", "coordinates": [polygon[ring[[lng,
+    /// lat]]]]}`, so the count is the sum of the rings' lengths). Runs on
+    /// every launch and is a no-op once every boundary has its row. A row
+    /// whose geometry doesn't parse is skipped rather than failing the
+    /// launch: it simply contributes no points and is looked at again next
+    /// time. The CASE is there for its evaluation order: an already-counted
+    /// boundary must never reach json_valid, which would read and parse its
+    /// whole geometry (tens of megabytes across the Countries set) on every
+    /// launch — and SQLite is free to evaluate the terms of a plain AND in
+    /// either order.
+    private static func backfillBoundaryPointCounts(db: Database) throws {
+        do {
+            try db.execute(sql: """
+                INSERT INTO boundary_point_count (boundary_id, point_count)
+                SELECT
+                    b.id,
+                    (
+                        SELECT COALESCE(SUM(json_array_length(ring.value)), 0)
+                        FROM json_each(CAST(b.geometry_json AS TEXT), '$.coordinates') AS polygon,
+                             json_each(polygon.value) AS ring
+                    )
+                FROM boundary AS b
+                WHERE CASE
+                        WHEN EXISTS (
+                            SELECT 1 FROM boundary_point_count AS counted
+                            WHERE counted.boundary_id = b.id
+                        ) THEN 0
+                        ELSE json_valid(CAST(b.geometry_json AS TEXT))
+                    END
+                """)
+        } catch {
+            // Display-only data: never worth blocking the launch over.
+            print("Failed to count boundary points: \(error)")
         }
     }
 
