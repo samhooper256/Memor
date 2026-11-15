@@ -96,6 +96,16 @@ struct InstanceEditorWindowView: View {
     /// (`requestedAutoEditPointID`), parked until the window is key — see
     /// presentPendingAutoEditPointIfReady.
     @State private var pendingAutoEditPointRef: PointMapEntryRef?
+    /// A Points-list row to scroll into view (the point an open request
+    /// named — see selectRequestedPoint). The nonce makes a repeat request
+    /// for the same row scroll again.
+    @State private var pointMapListScrollRequest: PointMapListScrollRequest?
+
+    private struct PointMapListScrollRequest: Equatable {
+        /// The row's ForEach id (`PointMapEntryRef.id`).
+        let rowID: String
+        let nonce = UUID()
+    }
     /// Identifies the latest settle timer of presentPendingAutoEditPointIfReady;
     /// an older timer that fires finds its nonce stale and stands down.
     @State private var autoEditPointSettleNonce = UUID()
@@ -256,11 +266,11 @@ struct InstanceEditorWindowView: View {
     private func handleEditOpenRequest() async {
         if hasUnsavedEdits {
             if requestedInstanceID == draft.loadedInstanceID {
-                // Still honor a request to open one of its points' popup.
+                // Still honor a request for one of its points: select it and
+                // open its popup.
                 if let autoEditPointID = requestedAutoEditPointID,
                    draft.pointMapExistingPoints.contains(where: { $0.id == autoEditPointID }) {
-                    pendingAutoEditPointRef = .existing(autoEditPointID)
-                    presentPendingAutoEditPointIfReady()
+                    selectRequestedPoint(autoEditPointID)
                 }
                 return
             }
@@ -710,6 +720,7 @@ struct InstanceEditorWindowView: View {
                         .padding(.vertical, 6)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 } else {
+                    ScrollViewReader { proxy in
                     List(selection: $pointMapListSelection) {
                         ForEach(pointMapDisplayEntries, id: \.id) { entry in
                             PointMapEntryRow(
@@ -723,6 +734,18 @@ struct InstanceEditorWindowView: View {
                         }
                     }
                     .listStyle(.inset)
+                    // A point opened from outside is selected by
+                    // selectRequestedPoint; this brings its row into view.
+                    // `.task(id:)` (not onChange) so a request made before
+                    // the list existed is served when the list appears, and
+                    // the short wait lets the rows lay out first.
+                    .task(id: pointMapListScrollRequest) {
+                        guard let request = pointMapListScrollRequest else { return }
+                        try? await Task.sleep(for: .milliseconds(100))
+                        guard !Task.isCancelled else { return }
+                        proxy.scrollTo(request.rowID, anchor: .center)
+                        pointMapListScrollRequest = nil
+                    }
                     .contextMenu(forSelectionType: PointMapEntryRef.self) { refs in
                         if !refs.isEmpty {
                             Menu("Enable Queries") {
@@ -767,6 +790,7 @@ struct InstanceEditorWindowView: View {
                     }
                     .onDeleteCommand {
                         requestDeletePointMapEntries(pointMapListSelection)
+                    }
                     }
                 }
             }
@@ -1110,8 +1134,26 @@ struct InstanceEditorWindowView: View {
                   let ref = pendingAutoEditPointRef,
                   let window = hostWindow, window.isKeyWindow else { return }
             pendingAutoEditPointRef = nil
+            // Scroll to the point's row again now that the window is on
+            // screen and settled: the request made at load time can reach
+            // the list before a newly opened window has laid it out.
+            pointMapListScrollRequest = PointMapListScrollRequest(rowID: ref.id)
             presentEditPointPopup(for: ref, from: window)
         }
+    }
+
+    /// A point of the loaded PointMap was opened from outside the editor (a
+    /// point double-clicked in the Search window; Study's and the Query
+    /// Preview's Edit Instance on a PointMap query): it becomes THE selection
+    /// of the Points list — which is also what highlights it on the map (red,
+    /// with the magenta locator ring) — its row is scrolled into view, and
+    /// its Edit Point popup is parked to open once the window is key.
+    private func selectRequestedPoint(_ pointID: Int64) {
+        let ref = PointMapEntryRef.existing(pointID)
+        pointMapListSelection = [ref]
+        pointMapListScrollRequest = PointMapListScrollRequest(rowID: ref.id)
+        pendingAutoEditPointRef = ref
+        presentPendingAutoEditPointIfReady()
     }
 
     /// `window` positions the popup and must be key, or the popup is dismissed
@@ -2903,10 +2945,15 @@ struct InstanceEditorWindowView: View {
                 focusController.reset(with: [])
                 focusController.focusField(nil)
                 loadPointMapInto(instance: pointMap)
+                // A freshly loaded map starts with nothing selected (the
+                // window's content outlives a close, so a selection from the
+                // previous instance could linger) — unless the request named
+                // one of its points, which is then selected and opened.
+                pointMapListSelection = []
+                pointMapListScrollRequest = nil
                 if let autoEditPointID = requestedAutoEditPointID,
                    pointMap.points.contains(where: { $0.id == autoEditPointID }) {
-                    pendingAutoEditPointRef = .existing(autoEditPointID)
-                    presentPendingAutoEditPointIfReady()
+                    selectRequestedPoint(autoEditPointID)
                 }
                 return
             }
