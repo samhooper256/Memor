@@ -227,9 +227,30 @@ final class PriorityMenuNSView: NSView {
 /// an Escape monitor calls `PriorityPopupController.shared.dismissIfPresented()`
 /// before acting, and a Delete handler checks `isPresented`.
 final class PriorityPickerPresenter {
-    /// The list's backing view (set by PriorityPickerAnchor): what the picker
-    /// is centered over, and the window it belongs to.
-    fileprivate(set) weak var anchorView: NSView?
+    private struct WeakAnchor {
+        weak var view: NSView?
+    }
+
+    /// Every anchor view handed to this presenter, oldest first.
+    private var anchors: [WeakAnchor] = []
+
+    /// The list's backing view: what the picker is centered over, and the
+    /// window it belongs to — the newest anchor that is IN A WINDOW. Not
+    /// simply the last one reported: where the list sits in conditional
+    /// content (the Search window's empty state, then its results; a page
+    /// before and after its data loads) SwiftUI makes an anchor per branch,
+    /// keeps the outgoing one alive outside the window and updates it after
+    /// making its replacement. A last-writer-wins reference ended up on that
+    /// windowless view, and the picker never opened.
+    var anchorView: NSView? {
+        anchors.last(where: { $0.view?.window != nil })?.view
+    }
+
+    fileprivate func addAnchor(_ view: NSView) {
+        anchors.removeAll { $0.view == nil }
+        guard !anchors.contains(where: { $0.view === view }) else { return }
+        anchors.append(WeakAnchor(view: view))
+    }
 
     /// `atPointer` true for a context-menu item, false for the shortcut.
     /// `currentPriority` is the selection's shared priority (nil when they
@@ -279,11 +300,11 @@ struct PriorityPickerAnchor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
-        presenter.anchorView = view
+        presenter.addAnchor(view)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        presenter.anchorView = nsView
+        presenter.addAnchor(nsView)
     }
 }
