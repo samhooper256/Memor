@@ -4,7 +4,8 @@
 //
 //  Study-priority UI shared across the app: the compact "P3" badge, the
 //  click-to-edit priority menu used by the instance editor, and the
-//  "Set Priority" submenu used by context menus.
+//  presenter that opens the same picker for a list's selected rows (from a
+//  context-menu item or the Open Priority Menu shortcut).
 //
 //  The editor control drops PriorityPopupController's list (PriorityPopup.swift)
 //  down under a hosted SwiftUI badge (SwiftUI's Menu can't be opened
@@ -207,44 +208,82 @@ final class PriorityMenuNSView: NSView {
     }
 }
 
-/// The ten priority choices, highest first. `currentPriority` gets a
-/// checkmark (nil — e.g. a mixed multi-selection — checks nothing).
-struct PriorityMenuItems: View {
-    let currentPriority: Int?
-    let onSelect: (Int) -> Void
+/// Opens the priority picker — the same list the badges drop down, with its
+/// colored levels, ↑/↓ + Return and digit keys — for the rows SELECTED in a
+/// list: instances on the Instances tab, a Collection's page and the Search
+/// window, queries in Search, points and boundaries in the map editors. One
+/// per list, with a `PriorityPickerAnchor` in the list's background.
+///
+/// Two ways in. A context-menu item ("Set Priority…") calls
+/// `presentAtPointer`: the list appears where the menu was, like the submenu
+/// of plain numbers it replaced (a native menu can't host the picker, and its
+/// arrow keys stop at the ends). The Open Priority Menu shortcut (⌘/ by
+/// default — the instance editor's, matched on these pages through a
+/// `ShortcutActionsKeyHandler`) calls `presentCentered`: the list appears
+/// over the middle of the list, and the shortcut pressed again closes it.
+///
+/// While the list shows, its key monitor takes the plain keys it uses — but a
+/// page's own window-level monitors see keys first, so they must stand down:
+/// an Escape monitor calls `PriorityPopupController.shared.dismissIfPresented()`
+/// before acting, and a Delete handler checks `isPresented`.
+final class PriorityPickerPresenter {
+    /// The list's backing view (set by PriorityPickerAnchor): what the picker
+    /// is centered over, and the window it belongs to.
+    fileprivate(set) weak var anchorView: NSView?
 
-    var body: some View {
-        ForEach(Array((QUERY_PRIORITY_MIN...QUERY_PRIORITY_MAX).reversed()), id: \.self) { value in
-            Button {
-                onSelect(value)
-            } label: {
-                if value == currentPriority {
-                    Label(Self.title(for: value), systemImage: "checkmark")
-                } else {
-                    Text(Self.title(for: value))
-                }
-            }
+    /// `atPointer` true for a context-menu item, false for the shortcut.
+    /// `currentPriority` is the selection's shared priority (nil when they
+    /// differ: nothing is checked or pre-highlighted).
+    func present(atPointer: Bool, title: String, currentPriority: Int?, onSelect: @escaping (Int) -> Void) {
+        if atPointer {
+            presentAtPointer(title: title, currentPriority: currentPriority, onSelect: onSelect)
+        } else {
+            presentCentered(title: title, currentPriority: currentPriority, onSelect: onSelect)
         }
     }
 
-    static func title(for value: Int) -> String {
-        switch value {
-        case QUERY_PRIORITY_MAX: return "\(value) (highest)"
-        case QUERY_PRIORITY_DEFAULT: return "\(value) (default)"
-        default: return "\(value)"
+    /// From a context-menu item.
+    func presentAtPointer(title: String, currentPriority: Int?, onSelect: @escaping (Int) -> Void) {
+        let pointer = NSEvent.mouseLocation
+        // The item's action runs while its menu is still closing; the list
+        // goes up once it has.
+        DispatchQueue.main.async { [weak self] in
+            guard let anchorView = self?.anchorView else { return }
+            PriorityPopupController.shared.present(
+                forSelectionOver: anchorView, title: title, currentPriority: currentPriority,
+                atScreenPoint: pointer, onSelect: onSelect
+            )
         }
+    }
+
+    /// From the Open Priority Menu shortcut.
+    func presentCentered(title: String, currentPriority: Int?, onSelect: @escaping (Int) -> Void) {
+        guard let anchorView else { return }
+        PriorityPopupController.shared.present(
+            forSelectionOver: anchorView, title: title, currentPriority: currentPriority,
+            atScreenPoint: nil, onSelect: onSelect
+        )
+    }
+
+    /// The picker's heading for a selection of `count` things: "Instance
+    /// Priority" for one, "Priority of 3 Instances" for several.
+    static func title(count: Int, singular: String, plural: String) -> String {
+        count == 1 ? "\(singular) Priority" : "Priority of \(count) \(plural)"
     }
 }
 
-/// A "Set Priority" submenu for context menus.
-struct SetPrioritySubmenu: View {
-    var title: String = "Set Priority"
-    var currentPriority: Int? = nil
-    let onSelect: (Int) -> Void
+/// Gives a PriorityPickerPresenter the view to present over. Put it in the
+/// background of the list whose selection the picker edits.
+struct PriorityPickerAnchor: NSViewRepresentable {
+    let presenter: PriorityPickerPresenter
 
-    var body: some View {
-        Menu(title) {
-            PriorityMenuItems(currentPriority: currentPriority, onSelect: onSelect)
-        }
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        presenter.anchorView = view
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        presenter.anchorView = nsView
     }
 }

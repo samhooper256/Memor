@@ -37,7 +37,7 @@ extension AppDatabase {
     }
 
     /// The priority every given instance shares, or nil when they differ —
-    /// the "Set Priority" submenus checkmark it. Large selections (beyond one
+    /// the priority picker checks it for a selection. Large selections (beyond one
     /// statement's comfortable parameter count) also return nil.
     func fetchSharedInstancePriority(instanceIDs: some Swift.Collection<Int64>) -> Int? {
         guard !instanceIDs.isEmpty, instanceIDs.count <= 500 else { return nil }
@@ -174,7 +174,8 @@ extension AppDatabase {
     }
 
     /// The stored priority every given query target shares, or nil when they
-    /// differ (or the selection is very large) — for submenu checkmarks.
+    /// differ (or the selection is very large) — what the priority picker
+    /// checks for a selection of queries.
     func fetchSharedQueryPriority(targets: [QueryTarget]) -> Int? {
         guard !targets.isEmpty, targets.count <= 500 else { return nil }
         let priorities: Set<Int>? = try? dbQueue.read { db in

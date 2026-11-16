@@ -114,6 +114,9 @@ struct SearchWindowView: View {
 
     // Selections.
     @State private var selectedInstanceIDs: Set<Int64> = []
+    /// Opens the priority picker over the results — from the "Set … Priority…"
+    /// menu items and the Open Priority Menu shortcut.
+    @State private var priorityPicker = PriorityPickerPresenter()
     @State private var selectedQueryIDs: Set<String> = []
     @State private var selectedMapElementIDs: Set<String> = []
 
@@ -371,6 +374,7 @@ struct SearchWindowView: View {
             Divider()
 
             content
+                .background { PriorityPickerAnchor(presenter: priorityPicker) }
 
             if windowState.mode == .queries {
                 Divider()
@@ -398,6 +402,9 @@ struct SearchWindowView: View {
                     searchFocusCaret = .end
                     searchFocusRequest = UUID()
                 }),
+                // The instance editor's Open Priority Menu key (⌘/ by
+                // default) opens the picker for the selection's instances.
+                (.editorOpenPriorityMenu, { presentPriorityPickerForSelection() }),
             ])
         }
         .task {
@@ -414,6 +421,8 @@ struct SearchWindowView: View {
             Task { await resetAndFocusSearch() }
         }
         .onChange(of: windowState.mode) { _, _ in
+            // A picker opened for the previous mode's selection goes with it.
+            PriorityPopupController.shared.dismissIfPresented()
             clearSelections()
             Task { await runSearch(for: debouncedSearchQuery) }
         }
@@ -670,10 +679,10 @@ struct SearchWindowView: View {
                     presentAddToCollectionPicker(instanceIDs: items)
                 }
                 removeFromCollectionSubmenu(instanceIDs: items)
-                SetPrioritySubmenu(
-                    currentPriority: appDatabase.fetchSharedInstancePriority(instanceIDs: items)
-                ) { priority in
-                    setInstancePriority(priority, for: items)
+                // Opens the priority picker (the one the editor's badge drops
+                // down) where the menu was — not a submenu of numbers.
+                Button("Set Priority…") {
+                    presentInstancePriorityPicker(for: items, atPointer: true)
                 }
             }
             if let selection = convertibleSelection(items) {
@@ -751,20 +760,16 @@ struct SearchWindowView: View {
                 removeFromCollectionSubmenu(instanceIDs: queryInstanceIDs(forSelectedQueryIDs: items))
                 Divider()
                 // A query's own priority and its instance's are separate
-                // settings (the higher one wins in Study), so both are offered.
-                SetPrioritySubmenu(
-                    title: items.count == 1 ? "Set Query Priority" : "Set Query Priorities",
-                    currentPriority: appDatabase.fetchSharedQueryPriority(targets: collectQueryTargets(selecting: items))
-                ) { priority in
-                    setQueryPriority(priority, forQueryIDs: items)
+                // settings (the higher one wins in Study), so both are
+                // offered; each opens the priority picker where the menu was.
+                Button(items.count == 1 ? "Set Query Priority…" : "Set Query Priorities…") {
+                    presentQueryPriorityPicker(forQueryIDs: items)
                 }
-                SetPrioritySubmenu(
-                    title: "Set Instance Priority",
-                    currentPriority: appDatabase.fetchSharedInstancePriority(
-                        instanceIDs: queryInstanceIDs(forSelectedQueryIDs: items)
+                Button("Set Instance Priority…") {
+                    presentInstancePriorityPicker(
+                        for: queryInstanceIDs(forSelectedQueryIDs: items),
+                        atPointer: true
                     )
-                ) { priority in
-                    setInstancePriority(priority, for: queryInstanceIDs(forSelectedQueryIDs: items))
                 }
                 Divider()
                 Button(items.count == 1 ? "Reset Due Date" : "Reset Due Dates") {
@@ -1102,6 +1107,57 @@ struct SearchWindowView: View {
         }
     }
 
+    /// Opens the priority picker for these instances' own priority: where the
+    /// pointer is (a "Set Priority…" menu item) or centered over the results
+    /// (the Open Priority Menu shortcut, which also closes it again). Their
+    /// shared priority is checked; a pick is applied at once.
+    @MainActor
+    private func presentInstancePriorityPicker(for instanceIDs: Set<Int64>, atPointer: Bool) {
+        guard !instanceIDs.isEmpty else { return }
+        priorityPicker.present(
+            atPointer: atPointer,
+            title: PriorityPickerPresenter.title(count: instanceIDs.count, singular: "Instance", plural: "Instances"),
+            currentPriority: appDatabase.fetchSharedInstancePriority(instanceIDs: instanceIDs)
+        ) { priority in
+            setInstancePriority(priority, for: instanceIDs)
+        }
+    }
+
+    /// Opens the priority picker for the selected queries' OWN priority (the
+    /// Queries menu's "Set Query Priority…"), where the pointer is.
+    @MainActor
+    private func presentQueryPriorityPicker(forQueryIDs ids: Set<String>) {
+        let targets = collectQueryTargets(selecting: ids)
+        guard !targets.isEmpty else { return }
+        priorityPicker.presentAtPointer(
+            title: PriorityPickerPresenter.title(count: targets.count, singular: "Query", plural: "Queries"),
+            currentPriority: appDatabase.fetchSharedQueryPriority(targets: targets)
+        ) { priority in
+            setQueryPriority(priority, forQueryIDs: ids)
+        }
+    }
+
+    /// The Open Priority Menu shortcut (⌘/ by default): the picker for the
+    /// selection's INSTANCE priority — the selected instances, or in Queries
+    /// mode the instances behind the selected queries (as Study's Set
+    /// Instance Priority, on the same key, sets the shown query's instance).
+    /// Nothing happens with no selection, or in Points & Boundaries mode,
+    /// whose rows have no priority.
+    @MainActor
+    private func presentPriorityPickerForSelection() {
+        switch windowState.mode {
+        case .instances:
+            presentInstancePriorityPicker(for: selectedInstanceIDs, atPointer: false)
+        case .queries:
+            presentInstancePriorityPicker(
+                for: queryInstanceIDs(forSelectedQueryIDs: selectedQueryIDs),
+                atPointer: false
+            )
+        case .pointsAndBoundaries:
+            break
+        }
+    }
+
     /// Sets the instances' own priority (their queries' stored priorities are
     /// untouched). Shared by Instances mode and Queries mode.
     @MainActor
@@ -1285,8 +1341,10 @@ private struct SearchWindowKeyHandler: NSViewRepresentable {
                 }
             }
             if event.isEscapeKey {
-                // An open completion popup claims Escape (this monitor
-                // runs before the field sees the key).
+                // The priority picker claims Escape first (this monitor runs
+                // before the picker's own), then an open completion popup
+                // (it runs before the field sees the key, too).
+                if PriorityPopupController.shared.dismissIfPresented() { return nil }
                 if SearchAutocompleteController.dismissActivePopup() { return nil }
                 onEscape?()
                 return nil

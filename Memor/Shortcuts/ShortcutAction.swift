@@ -227,7 +227,11 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         case .editorFocusCollectionSearch: return KeyBinding(key: "D", modifiers: .command)
         case .editorHighlightQueryTypes: return KeyBinding(key: "E", modifiers: .command)
         // Pops the instance priority badge's menu, so a priority can be set by
-        // keyboard alone (↑/↓, then Return).
+        // keyboard alone (↑/↓, then Return). The same key opens the same
+        // picker for the selected instances on the Instances tab, a
+        // Collection's page and in the Search window (their
+        // ShortcutActionsKeyHandler entries) — none of which shares a window
+        // with the editor, or is mounted while Study is.
         case .editorOpenPriorityMenu: return KeyBinding(key: "Slash", modifiers: .command)
         case .typesSaveCurrent: return KeyBinding(key: "S", modifiers: .command)
         // Refresh took ⌘R (Nov 2026); Reset Due Dates moved to ⌘⇧R.

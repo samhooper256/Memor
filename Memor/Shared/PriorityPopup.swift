@@ -73,7 +73,7 @@ final class PriorityPopupController: NSObject {
     /// Drops the list down from `anchor` (a badge). Asked again while showing
     /// for the same badge — ⌘/ a second time — it closes instead.
     func present(from anchor: NSView, currentPriority: Int, onSelect: @escaping (Int) -> Void) {
-        present(anchoredTo: anchor, currentPriority: currentPriority, onSelect: onSelect) { anchorRect, size, visibleFrame in
+        present(anchoredTo: anchor, title: nil, currentPriority: currentPriority, onSelect: onSelect) { anchorRect, size, visibleFrame in
             // Below the badge's bottom-left corner, like a menu button; above
             // the badge when that would leave the screen.
             var frame = NSRect(x: anchorRect.minX, y: anchorRect.minY - size.height, width: size.width, height: size.height)
@@ -91,33 +91,71 @@ final class PriorityPopupController: NSObject {
     /// Priority, over the whole study view. The same toggle rule as
     /// `present(from:)`: asked again for the same view, it closes.
     func present(centeredOver view: NSView, currentPriority: Int, onSelect: @escaping (Int) -> Void) {
-        present(anchoredTo: view, currentPriority: currentPriority, onSelect: onSelect) { viewRect, size, visibleFrame in
-            var frame = NSRect(
-                x: viewRect.midX - size.width / 2, y: viewRect.midY - size.height / 2,
-                width: size.width, height: size.height
-            )
+        present(anchoredTo: view, title: nil, currentPriority: currentPriority, onSelect: onSelect, placement: Self.centeredPlacement)
+    }
+
+    /// Shows the list for a SELECTION rather than a badge — the rows selected
+    /// in a list (instances, queries, map points…), via PriorityPickerPresenter.
+    /// `title` heads the list, saying what the choice applies to; a nil
+    /// `currentPriority` (the selection's priorities differ) checks and
+    /// highlights nothing. With a `screenPoint` — the pointer, for a
+    /// context-menu item — the list's top-left corner goes there, like the
+    /// submenu it stands in for; without one it is centered over `anchor`
+    /// (the Open Priority Menu shortcut) and, asked again while showing, it
+    /// closes like the badge's.
+    func present(
+        forSelectionOver anchor: NSView,
+        title: String,
+        currentPriority: Int?,
+        atScreenPoint screenPoint: NSPoint?,
+        onSelect: @escaping (Int) -> Void
+    ) {
+        guard let screenPoint else {
+            present(anchoredTo: anchor, title: title, currentPriority: currentPriority, onSelect: onSelect, placement: Self.centeredPlacement)
+            return
+        }
+        present(
+            anchoredTo: anchor, title: title, currentPriority: currentPriority,
+            togglesWhenShowing: false, onSelect: onSelect
+        ) { _, size, visibleFrame in
+            var frame = NSRect(x: screenPoint.x, y: screenPoint.y - size.height, width: size.width, height: size.height)
             frame.origin.x = min(max(frame.minX, visibleFrame.minX), visibleFrame.maxX - frame.width)
             frame.origin.y = min(max(frame.minY, visibleFrame.minY), visibleFrame.maxY - frame.height)
             return frame
         }
     }
 
+    /// Centered over the anchor, kept on screen.
+    private static func centeredPlacement(_ viewRect: NSRect, _ size: NSSize, _ visibleFrame: NSRect) -> NSRect {
+        var frame = NSRect(
+            x: viewRect.midX - size.width / 2, y: viewRect.midY - size.height / 2,
+            width: size.width, height: size.height
+        )
+        frame.origin.x = min(max(frame.minX, visibleFrame.minX), visibleFrame.maxX - frame.width)
+        frame.origin.y = min(max(frame.minY, visibleFrame.minY), visibleFrame.maxY - frame.height)
+        return frame
+    }
+
     /// The shared presenter: `placement` turns the anchor's screen rect, the
     /// list's size and the screen's visible frame into the panel's frame.
+    /// `togglesWhenShowing`: a request for the anchor whose list is already
+    /// up closes it instead (a badge clicked or ⌘/ pressed a second time).
     private func present(
         anchoredTo anchor: NSView,
-        currentPriority: Int,
+        title: String?,
+        currentPriority: Int?,
+        togglesWhenShowing: Bool = true,
         onSelect: @escaping (Int) -> Void,
         placement: (_ anchorRect: NSRect, _ size: NSSize, _ visibleFrame: NSRect) -> NSRect
     ) {
         guard let window = anchor.window else { return }
-        if isPresented, anchorView === anchor {
+        if togglesWhenShowing, isPresented, anchorView === anchor {
             dismiss()
             return
         }
         dismiss()
 
-        let state = PriorityPopupState(currentPriority: currentPriority)
+        let state = PriorityPopupState(currentPriority: currentPriority, title: title)
         state.onChoose = { [weak self] value in
             onSelect(value)
             self?.dismiss()
@@ -276,25 +314,35 @@ final class PriorityPopupController: NSObject {
 final class PriorityPopupState: ObservableObject {
     /// Highest first, so ↑ (toward the top) raises the priority.
     let values = Array((QUERY_PRIORITY_MIN...QUERY_PRIORITY_MAX).reversed())
-    let currentPriority: Int
-    @Published var highlightedValue: Int
+    /// The value checked and first highlighted; nil for a selection whose
+    /// priorities differ.
+    let currentPriority: Int?
+    /// What the choice applies to, shown above the rows; nil for a badge's
+    /// list, which hangs off the thing itself.
+    let title: String?
+    /// Nil until a key or the pointer picks a row, when nothing is current —
+    /// so a stray Return can't set a mixed selection to some default.
+    @Published var highlightedValue: Int?
     var onChoose: ((Int) -> Void)?
 
-    init(currentPriority: Int) {
+    init(currentPriority: Int?, title: String? = nil) {
         self.currentPriority = currentPriority
+        self.title = title
         highlightedValue = currentPriority
     }
 
-    /// Moves the highlight `delta` rows, wrapping at both ends.
+    /// Moves the highlight `delta` rows, wrapping at both ends. With nothing
+    /// highlighted, ↓ starts at the top row and ↑ at the bottom one.
     func moveHighlight(by delta: Int) {
-        guard let index = values.firstIndex(of: highlightedValue) else {
-            highlightedValue = values[0]
+        guard let highlightedValue, let index = values.firstIndex(of: highlightedValue) else {
+            highlightedValue = delta >= 0 ? values[0] : values[values.count - 1]
             return
         }
-        highlightedValue = values[(index + delta + values.count) % values.count]
+        self.highlightedValue = values[(index + delta + values.count) % values.count]
     }
 
     func chooseHighlighted() {
+        guard let highlightedValue else { return }
         onChoose?(highlightedValue)
     }
 
@@ -308,6 +356,16 @@ private struct PriorityPopupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 1) {
+            if let title = state.title {
+                Text(title)
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 3)
+                    .padding(.bottom, 4)
+            }
             ForEach(state.values, id: \.self) { value in
                 row(value)
             }
@@ -330,12 +388,13 @@ private struct PriorityPopupView: View {
                 .frame(width: 12)
                 .opacity(value == state.currentPriority ? 1 : 0)
             PriorityBadge(priority: value)
-            Text(PriorityMenuItems.title(for: value))
+            Text(Self.title(for: value))
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 3)
-        .frame(minWidth: 150, alignment: .leading)
+        // maxWidth: every row spans the list, whose width a long title sets.
+        .frame(minWidth: 150, maxWidth: .infinity, alignment: .leading)
         .background(isHighlighted ? Color.accentColor : Color.clear, in: RoundedRectangle(cornerRadius: 5))
         .foregroundStyle(isHighlighted ? Color.white : Color.primary)
         .contentShape(Rectangle())
@@ -343,6 +402,15 @@ private struct PriorityPopupView: View {
             if hovering { state.highlightedValue = value }
         }
         .onTapGesture { state.choose(value) }
+    }
+
+    /// A row's label: the level, with the two ends named.
+    private static func title(for value: Int) -> String {
+        switch value {
+        case QUERY_PRIORITY_MAX: return "\(value) (highest)"
+        case QUERY_PRIORITY_DEFAULT: return "\(value) (default)"
+        default: return "\(value)"
+        }
     }
 }
 

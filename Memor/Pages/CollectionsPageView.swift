@@ -393,6 +393,7 @@ private struct CollectionDetailPageView: View {
     @EnvironmentObject private var searchWindowState: SearchWindowState
     @EnvironmentObject private var editInstanceWindowState: EditInstanceWindowState
     @EnvironmentObject private var addInstanceWindowState: AddInstanceWindowState
+    @EnvironmentObject private var shortcutSettings: ShortcutSettings
 
     let collection: Collection
     let appDatabase: AppDatabase
@@ -400,6 +401,9 @@ private struct CollectionDetailPageView: View {
 
     @State private var instances: [CollectionInstanceSummary] = []
     @State private var selectedInstanceIDs = Set<Int64>()
+    /// Opens the priority picker over the instances table — from the table's
+    /// "Set Priority…" menu item and the Open Priority Menu shortcut.
+    @State private var priorityPicker = PriorityPickerPresenter()
     @State private var errorMessage: String?
     @State private var description: String = ""
     @State private var descriptionSaveTask: Task<Void, Never>?
@@ -575,10 +579,10 @@ private struct CollectionDetailPageView: View {
                         }
                     }
                     if !items.isEmpty {
-                        SetPrioritySubmenu(
-                            currentPriority: appDatabase.fetchSharedInstancePriority(instanceIDs: items)
-                        ) { priority in
-                            setInstancePriority(priority, for: items)
+                        // Opens the priority picker (the one the editor's
+                        // badge drops down) where the menu was.
+                        Button("Set Priority…") {
+                            presentPriorityPicker(for: items, atPointer: true)
                         }
                         Divider()
                         Button("Remove from Collection", role: .destructive) {
@@ -593,6 +597,7 @@ private struct CollectionDetailPageView: View {
                     editInstanceWindowState.requestOpen(instanceID: instanceID)
                     openWindow(id: "edit-instance")
                 }
+                .background { PriorityPickerAnchor(presenter: priorityPicker) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -602,6 +607,14 @@ private struct CollectionDetailPageView: View {
                 onDelete: { promptToRemoveInstances(selectedInstanceIDs) },
                 onEscape: onBack
             )
+        }
+        .background {
+            // The instance editor's Open Priority Menu key (⌘/ by default)
+            // opens the picker for the selected instances; nothing happens
+            // with none selected.
+            ShortcutActionsKeyHandler(shortcutSettings: shortcutSettings, action: .editorOpenPriorityMenu) {
+                presentPriorityPicker(for: selectedInstanceIDs, atPointer: false)
+            }
         }
         .alert(
             removalConfirmationTitle,
@@ -717,6 +730,21 @@ private struct CollectionDetailPageView: View {
         isDeletionConfirmationPresented = true
     }
 
+    /// Opens the priority picker for these instances: where the pointer is
+    /// (the table's "Set Priority…" menu item) or centered over the table
+    /// (the Open Priority Menu shortcut, which also closes it again). The
+    /// instances' shared priority is checked; a pick is applied at once.
+    private func presentPriorityPicker(for instanceIDs: Set<Int64>, atPointer: Bool) {
+        guard !instanceIDs.isEmpty else { return }
+        priorityPicker.present(
+            atPointer: atPointer,
+            title: PriorityPickerPresenter.title(count: instanceIDs.count, singular: "Instance", plural: "Instances"),
+            currentPriority: appDatabase.fetchSharedInstancePriority(instanceIDs: instanceIDs)
+        ) { priority in
+            setInstancePriority(priority, for: instanceIDs)
+        }
+    }
+
     /// Sets the instances' own priority (their queries' stored priorities are
     /// untouched).
     private func setInstancePriority(_ priority: Int, for instanceIDs: Set<Int64>) {
@@ -769,13 +797,20 @@ private struct CollectionDetailKeyCommandHandler: NSViewRepresentable {
         override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
+            // The priority picker (the default-priority badge's, or the
+            // table's) is up: this monitor sees keys before the picker's, so
+            // Escape closes the picker rather than the page, and Delete is
+            // left alone rather than removing rows.
+            let isPriorityPickerUp = PriorityPopupController.shared.isPresented
+
             if flags.isEmpty && (event.keyCode == 51 || event.keyCode == 117)
-                && hasSelection && !isEditingText {
+                && hasSelection && !isEditingText && !isPriorityPickerUp {
                 onDelete?()
                 return nil
             }
 
             if event.keyCode == 53 {
+                if PriorityPopupController.shared.dismissIfPresented() { return nil }
                 onEscape?()
                 return nil
             }

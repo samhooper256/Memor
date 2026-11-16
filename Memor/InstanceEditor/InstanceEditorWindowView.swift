@@ -80,6 +80,9 @@ struct InstanceEditorWindowView: View {
     @State private var pointMapMapSelection: String?
     @State private var pointMapListSelection: Set<PointMapEntryRef> = []
     @State private var boundaryMapListSelection: Set<BoundaryMapEntryRef> = []
+    /// Opens the priority picker for the Points / Boundaries list's selected
+    /// rows (its "Set Priority" items); anchored to whichever list is shown.
+    @State private var mapListPriorityPicker = PriorityPickerPresenter()
     // The boundary list row whose right-click → Rename… popover is open.
     @State private var boundaryMapRenameTarget: BoundaryMapEntryRef?
     @StateObject private var pointMapPointController = AddPointPopupController()
@@ -756,14 +759,11 @@ struct InstanceEditorWindowView: View {
                                 Button("Forward") { setPointMapEntriesEnabled(refs, forward: false, reverse: nil) }
                                 Button("Reverse") { setPointMapEntriesEnabled(refs, forward: nil, reverse: false) }
                             }
-                            // Draft-only like enabling: written on save.
+                            // Draft-only like enabling: written on save. Each
+                            // item opens the priority picker where the menu was.
                             Menu("Set Priority") {
-                                SetPrioritySubmenu(title: "Forward") { priority in
-                                    setPointMapEntriesPriority(refs, isReverse: false, priority: priority)
-                                }
-                                SetPrioritySubmenu(title: "Reverse") { priority in
-                                    setPointMapEntriesPriority(refs, isReverse: true, priority: priority)
-                                }
+                                Button("Forward…") { presentPointMapPriorityPicker(refs, isReverse: false) }
+                                Button("Reverse…") { presentPointMapPriorityPicker(refs, isReverse: true) }
                             }
                             // Resetting writes SRS state directly to the saved points,
                             // so it's only meaningful once the instance exists (Edit mode).
@@ -795,6 +795,7 @@ struct InstanceEditorWindowView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { PriorityPickerAnchor(presenter: mapListPriorityPicker) }
             .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
@@ -1329,9 +1330,40 @@ struct InstanceEditorWindowView: View {
         )
     }
 
-    // Bulk-sets one direction's drafted priority (the points list's "Set
-    // Priority" submenu). Applies whether or not the direction is enabled, so
-    // enabling it afterwards keeps the chosen priority.
+    /// Opens the priority picker for one direction of the selected points —
+    /// the Points list's "Set Priority ▸ Forward… / Reverse…" — where the menu
+    /// was. The points' shared drafted priority is checked.
+    private func presentPointMapPriorityPicker(_ refs: Set<PointMapEntryRef>, isReverse: Bool) {
+        guard !refs.isEmpty else { return }
+        let priorities = Set(refs.compactMap { ref -> Int? in
+            switch ref {
+            case .existing(let id):
+                guard let point = draft.pointMapExistingPoints.first(where: { $0.id == id }) else { return nil }
+                return isReverse ? point.reversePriority : point.forwardPriority
+            case .new(let localID):
+                guard let entry = draft.pointMapNewPoints.first(where: { $0.localID == localID }) else { return nil }
+                return isReverse ? entry.reversePriority : entry.forwardPriority
+            }
+        })
+        mapListPriorityPicker.presentAtPointer(
+            title: Self.mapQueryPriorityTitle(count: refs.count, isReverse: isReverse, plural: "Points"),
+            currentPriority: priorities.count == 1 ? priorities.first : nil
+        ) { priority in
+            setPointMapEntriesPriority(refs, isReverse: isReverse, priority: priority)
+        }
+    }
+
+    /// The map lists' picker heading: which direction's query priority, and
+    /// for how many rows when several — "Forward Priority", "Reverse
+    /// Priority of 3 Boundaries".
+    private static func mapQueryPriorityTitle(count: Int, isReverse: Bool, plural: String) -> String {
+        let direction = isReverse ? "Reverse" : "Forward"
+        return count == 1 ? "\(direction) Priority" : "\(direction) Priority of \(count) \(plural)"
+    }
+
+    // Bulk-sets one direction's drafted priority (the pick made in the
+    // Points list's priority picker). Applies whether or not the direction is
+    // enabled, so enabling it afterwards keeps the chosen priority.
     private func setPointMapEntriesPriority(_ refs: Set<PointMapEntryRef>, isReverse: Bool, priority: Int) {
         for ref in refs {
             switch ref {
@@ -1648,14 +1680,11 @@ struct InstanceEditorWindowView: View {
                                 Button("Reverse") { setBoundaryMapEntriesEnabled(refs, forward: nil, reverse: false) }
                                 Button("All") { setBoundaryMapEntriesEnabled(refs, forward: false, reverse: false) }
                             }
-                            // Draft-only like enabling: written on save.
+                            // Draft-only like enabling: written on save. Each
+                            // item opens the priority picker where the menu was.
                             Menu("Set Priority") {
-                                SetPrioritySubmenu(title: "Forward") { priority in
-                                    setBoundaryMapEntriesPriority(refs, isReverse: false, priority: priority)
-                                }
-                                SetPrioritySubmenu(title: "Reverse") { priority in
-                                    setBoundaryMapEntriesPriority(refs, isReverse: true, priority: priority)
-                                }
+                                Button("Forward…") { presentBoundaryMapPriorityPicker(refs, isReverse: false) }
+                                Button("Reverse…") { presentBoundaryMapPriorityPicker(refs, isReverse: true) }
                             }
                             // Resetting writes SRS state directly to the saved
                             // attachments, so it's only meaningful once the
@@ -1682,6 +1711,7 @@ struct InstanceEditorWindowView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { PriorityPickerAnchor(presenter: mapListPriorityPicker) }
             .background(Color(nsColor: .controlBackgroundColor))
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay {
@@ -2045,8 +2075,32 @@ struct InstanceEditorWindowView: View {
         )
     }
 
-    // Bulk-sets one direction's drafted priority (the boundaries list's "Set
-    // Priority" submenu), enabled or not — mirrors the PointMap list.
+    /// Opens the priority picker for one direction of the selected
+    /// boundaries — the list's "Set Priority ▸ Forward… / Reverse…" — where
+    /// the menu was; mirrors the PointMap list.
+    private func presentBoundaryMapPriorityPicker(_ refs: Set<BoundaryMapEntryRef>, isReverse: Bool) {
+        guard !refs.isEmpty else { return }
+        let priorities = Set(refs.compactMap { ref -> Int? in
+            switch ref {
+            case .existing(let id):
+                guard let attached = draft.boundaryMapExistingAttachments.first(where: { $0.id == id }) else { return nil }
+                return isReverse ? attached.reversePriority : attached.forwardPriority
+            case .new(let localID):
+                guard let attachment = draft.boundaryMapNewAttachments.first(where: { $0.localID == localID }) else { return nil }
+                return isReverse ? attachment.reversePriority : attachment.forwardPriority
+            }
+        })
+        mapListPriorityPicker.presentAtPointer(
+            title: Self.mapQueryPriorityTitle(count: refs.count, isReverse: isReverse, plural: "Boundaries"),
+            currentPriority: priorities.count == 1 ? priorities.first : nil
+        ) { priority in
+            setBoundaryMapEntriesPriority(refs, isReverse: isReverse, priority: priority)
+        }
+    }
+
+    // Bulk-sets one direction's drafted priority (the pick made in the
+    // boundaries list's priority picker), enabled or not — mirrors the
+    // PointMap list.
     private func setBoundaryMapEntriesPriority(_ refs: Set<BoundaryMapEntryRef>, isReverse: Bool, priority: Int) {
         for ref in refs {
             switch ref {

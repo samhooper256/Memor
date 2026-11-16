@@ -25,6 +25,9 @@ struct InstancesPageView: View {
     @State private var pageData: TypeInstancesPageData?
     @State private var errorMessage: String?
     @State private var selectedInstanceIDs = Set<Int64>()
+    /// Opens the priority picker over the instances table — from the table's
+    /// "Set Priority…" menu item and the Open Priority Menu shortcut.
+    @State private var priorityPicker = PriorityPickerPresenter()
     /// The instances table's keyboard focus — set by ↓ in the search box.
     @FocusState private var isInstancesTableFocused: Bool
     @State private var pendingDeletionInstanceIDs: [Int64] = []
@@ -123,11 +126,8 @@ struct InstancesPageView: View {
                                     maxIntervalInput = ""
                                     isSetMaxIntervalPresented = true
                                 },
-                                sharedPriority: { instanceIDs in
-                                    appDatabase.fetchSharedInstancePriority(instanceIDs: instanceIDs)
-                                },
-                                onSetPriority: { instanceIDs, priority in
-                                    applyInstancePriority(priority, to: instanceIDs)
+                                onRequestSetPriority: { instanceIDs in
+                                    presentPriorityPicker(for: instanceIDs, atPointer: true)
                                 },
                                 onDuplicateInstance: { instanceID in
                                     addInstanceWindowState.requestOpenForDuplication(sourceInstanceID: instanceID)
@@ -137,6 +137,7 @@ struct InstancesPageView: View {
                                     promptToDeleteInstances(instanceIDs)
                                 }
                             )
+                            .background { PriorityPickerAnchor(presenter: priorityPicker) }
                         }
                     } else {
                         Text("Select a type.")
@@ -175,6 +176,12 @@ struct InstancesPageView: View {
                     (.openAddInstance, {
                         addInstanceWindowState.requestOpen(preselectedTypeID: selectedTypeID)
                         openWindow(id: "add-instance")
+                    }),
+                    // The instance editor's Open Priority Menu key (⌘/ by
+                    // default) opens the picker for the selected instances
+                    // here; nothing happens with none selected.
+                    (.editorOpenPriorityMenu, {
+                        presentPriorityPicker(for: selectedInstanceIDs, atPointer: false)
                     }),
                 ]
             )
@@ -465,6 +472,22 @@ struct InstancesPageView: View {
             revertedPageData.rows = previousRows
             self.pageData = revertedPageData
             errorMessage = "Failed to update query."
+        }
+    }
+
+    /// Opens the priority picker for these instances: where the pointer is
+    /// (the table's "Set Priority…" menu item) or centered over the table
+    /// (the Open Priority Menu shortcut, which also closes it again). The
+    /// instances' shared priority is checked; a pick is applied at once.
+    @MainActor
+    private func presentPriorityPicker(for instanceIDs: Set<Int64>, atPointer: Bool) {
+        guard !instanceIDs.isEmpty else { return }
+        priorityPicker.present(
+            atPointer: atPointer,
+            title: PriorityPickerPresenter.title(count: instanceIDs.count, singular: "Instance", plural: "Instances"),
+            currentPriority: appDatabase.fetchSharedInstancePriority(instanceIDs: instanceIDs)
+        ) { priority in
+            applyInstancePriority(priority, to: instanceIDs)
         }
     }
 
@@ -847,8 +870,8 @@ private struct TypeInstancesTableView: View {
     let onApplyQueryChange: (_ isEnabled: Bool, _ queryTypeID: Int64, _ instanceIDs: Set<Int64>) async -> Void
     let onRequestOfficeQueryChange: (_ isEnabled: Bool, _ instanceIDs: Set<Int64>) -> Void
     let onRequestSetMaxInterval: (Set<Int64>) -> Void
-    let sharedPriority: (Set<Int64>) -> Int?
-    let onSetPriority: (_ instanceIDs: Set<Int64>, _ priority: Int) -> Void
+    /// "Set Priority…": the page opens the priority picker for these.
+    let onRequestSetPriority: (Set<Int64>) -> Void
     let onDuplicateInstance: (Int64) -> Void
     let onRequestDelete: (Set<Int64>) -> Void
 
@@ -917,8 +940,10 @@ private struct TypeInstancesTableView: View {
                 onRequestSetMaxInterval(items)
             }
             if !items.isEmpty {
-                SetPrioritySubmenu(currentPriority: sharedPriority(items)) { priority in
-                    onSetPriority(items, priority)
+                // Opens the priority picker (the one the editor's badge
+                // drops down) where the menu was — not a submenu of numbers.
+                Button("Set Priority…") {
+                    onRequestSetPriority(items)
                 }
             }
             if !items.isEmpty {
@@ -1027,7 +1052,9 @@ private struct InstancesPageKeyCommandHandler: NSViewRepresentable {
                 return nil
             }
 
-            if isDelete(event) {
+            // Not while the priority picker is up: this monitor sees keys
+            // before the picker's, and Delete there must not delete rows.
+            if isDelete(event), !PriorityPopupController.shared.isPresented {
                 onDelete?()
                 return nil
             }
