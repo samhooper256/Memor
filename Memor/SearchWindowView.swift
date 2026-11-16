@@ -763,7 +763,7 @@ struct SearchWindowView: View {
                 // settings (the higher one wins in Study), so both are
                 // offered; each opens the priority picker where the menu was.
                 Button(items.count == 1 ? "Set Query Priority…" : "Set Query Priorities…") {
-                    presentQueryPriorityPicker(forQueryIDs: items)
+                    presentQueryPriorityPicker(forQueryIDs: items, atPointer: true)
                 }
                 Button("Set Instance Priority…") {
                     presentInstancePriorityPicker(
@@ -1123,13 +1123,16 @@ struct SearchWindowView: View {
         }
     }
 
-    /// Opens the priority picker for the selected queries' OWN priority (the
-    /// Queries menu's "Set Query Priority…"), where the pointer is.
+    /// Opens the priority picker for the selected queries' OWN priority: where
+    /// the pointer is (the Queries menu's "Set Query Priority…") or centered
+    /// over the results (the Open Priority Menu shortcut, which also closes
+    /// it again). Their shared priority is checked; a pick is applied at once.
     @MainActor
-    private func presentQueryPriorityPicker(forQueryIDs ids: Set<String>) {
+    private func presentQueryPriorityPicker(forQueryIDs ids: Set<String>, atPointer: Bool) {
         let targets = collectQueryTargets(selecting: ids)
         guard !targets.isEmpty else { return }
-        priorityPicker.presentAtPointer(
+        priorityPicker.present(
+            atPointer: atPointer,
             title: PriorityPickerPresenter.title(count: targets.count, singular: "Query", plural: "Queries"),
             currentPriority: appDatabase.fetchSharedQueryPriority(targets: targets)
         ) { priority in
@@ -1137,10 +1140,10 @@ struct SearchWindowView: View {
         }
     }
 
-    /// The Open Priority Menu shortcut (⌘/ by default): the picker for the
-    /// selection's INSTANCE priority — the selected instances, or in Queries
-    /// mode the instances behind the selected queries (as Study's Set
-    /// Instance Priority, on the same key, sets the shown query's instance).
+    /// The Open Priority Menu shortcut (⌘/ by default): the picker for what
+    /// is selected — the selected instances' priority in Instances mode, the
+    /// selected queries' OWN priority in Queries mode (their instances'
+    /// priority stays on the right-click menu's "Set Instance Priority…").
     /// Nothing happens with no selection, or in Points & Boundaries mode,
     /// whose rows have no priority.
     @MainActor
@@ -1149,10 +1152,7 @@ struct SearchWindowView: View {
         case .instances:
             presentInstancePriorityPicker(for: selectedInstanceIDs, atPointer: false)
         case .queries:
-            presentInstancePriorityPicker(
-                for: queryInstanceIDs(forSelectedQueryIDs: selectedQueryIDs),
-                atPointer: false
-            )
+            presentQueryPriorityPicker(forQueryIDs: selectedQueryIDs, atPointer: false)
         case .pointsAndBoundaries:
             break
         }

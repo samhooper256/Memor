@@ -231,7 +231,8 @@ enum ShortcutAction: String, CaseIterable, Identifiable, Codable {
         // picker for the selected instances on the Instances tab, a
         // Collection's page and in the Search window (their
         // ShortcutActionsKeyHandler entries) — none of which shares a window
-        // with the editor, or is mounted while Study is.
+        // with the editor, or is mounted while Study is. In the Search
+        // window's Queries mode it sets the selected queries' OWN priority.
         case .editorOpenPriorityMenu: return KeyBinding(key: "Slash", modifiers: .command)
         case .typesSaveCurrent: return KeyBinding(key: "S", modifiers: .command)
         // Refresh took ⌘R (Nov 2026); Reset Due Dates moved to ⌘⇧R.
