@@ -12,6 +12,7 @@
 //  picker (or MCP) appear immediately.
 //
 
+import AppKit
 import Combine
 import Foundation
 import GRDB
@@ -53,6 +54,9 @@ struct ManageOfficesWindowView: View {
     @StateObject private var renameFocusController = AddInstanceFieldFocusController()
     // ⌘K in the rename field: the instance editor's hyperlink popup.
     @StateObject private var hyperlinkSearchController = HyperlinkSearchController()
+    /// This view's NSWindow (from the HostWindowReader in the background), to
+    /// tell its closing apart from any other window's.
+    @State private var hostWindow: NSWindow?
     @State private var deleteTarget: OfficeSummary?
     @State private var isDeleteConfirmationPresented = false
 
@@ -120,6 +124,19 @@ struct ManageOfficesWindowView: View {
             hyperlinkSearchController.close()
             finishRename()
             flushPendingDescriptionSave()
+        }
+        .background {
+            HostWindowReader(onWindow: { hostWindow = $0 })
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            // Closing the window leaves the rename field like any other way
+            // out of it: the name is saved. Needed beside onDisappear — a
+            // Window scene's content stays mounted while its window is
+            // closed, and the row would come back still in rename.
+            guard let closingWindow = notification.object as? NSWindow,
+                  closingWindow === hostWindow else { return }
+            hyperlinkSearchController.close()
+            finishRename()
         }
         .closesWindowOnEscape()
         .alert(
