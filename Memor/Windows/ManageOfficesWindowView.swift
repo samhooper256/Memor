@@ -51,6 +51,8 @@ struct ManageOfficesWindowView: View {
     // The rename field is the instance editor's text view, which reports to a
     // focus controller; this window has just the one field.
     @StateObject private var renameFocusController = AddInstanceFieldFocusController()
+    // ⌘K in the rename field: the instance editor's hyperlink popup.
+    @StateObject private var hyperlinkSearchController = HyperlinkSearchController()
     @State private var deleteTarget: OfficeSummary?
     @State private var isDeleteConfirmationPresented = false
 
@@ -113,6 +115,8 @@ struct ManageOfficesWindowView: View {
             scheduleDescriptionSave()
         }
         .onDisappear {
+            // A floating panel outlives the window's content unless closed.
+            hyperlinkSearchController.close()
             finishRename()
             flushPendingDescriptionSave()
         }
@@ -224,7 +228,10 @@ struct ManageOfficesWindowView: View {
                         focusController: renameFocusController,
                         onCommit: { finishRename(keepsEditingOnError: true) },
                         onCancel: { activeRename = nil },
-                        onLoseFocus: { renameFieldDidLoseFocus(rename.id) }
+                        onLoseFocus: { renameFieldDidLoseFocus(rename.id) },
+                        onRequestHyperlink: { textView in
+                            hyperlinkSearchController.present(appDatabase: appDatabase, from: textView)
+                        }
                     )
                     if let message = rename.errorMessage {
                         Text(message)
@@ -484,9 +491,10 @@ struct ManageOfficesWindowView: View {
 }
 
 /// The text field a row's name turns into while it is renamed: the instance
-/// editor's own text view — monospaced, HTML tags and entities highlighted —
-/// kept to one line that grows only when a long name wraps. It takes focus
-/// with the name selected as it appears; Return or Tab saves, Escape cancels.
+/// editor's own text view — monospaced, HTML tags and entities highlighted,
+/// ⌘K wrapping the selection in a link to an instance or query — kept to one
+/// line that grows only when a long name wraps. It takes focus with the name
+/// selected as it appears; Return or Tab saves, Escape cancels.
 private struct OfficeRenameField: View {
     /// One line of the monospaced editor font + the text view's 4pt insets.
     private static let minimumHeight: CGFloat = 24
@@ -498,6 +506,7 @@ private struct OfficeRenameField: View {
     let onCommit: () -> Void
     let onCancel: () -> Void
     let onLoseFocus: () -> Void
+    let onRequestHyperlink: (InstanceTextView.CommandAwareTextView) -> Void
 
     @State private var editorHeight: CGFloat = minimumHeight
     // @FocusState can't observe an NSTextView, so the chrome's focus stroke is
@@ -510,7 +519,7 @@ private struct OfficeRenameField: View {
             focusController: focusController,
             fieldID: Self.fieldID,
             onSubmit: onCommit,
-            onRequestHyperlink: nil,
+            onRequestHyperlink: onRequestHyperlink,
             onContentHeightChange: { contentHeight in
                 editorHeight = max(Self.minimumHeight, contentHeight)
             },
