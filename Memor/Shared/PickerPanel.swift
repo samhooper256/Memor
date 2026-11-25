@@ -6,10 +6,13 @@
 //  popup's presentation, for actions with no anchor view — e.g. context-menu
 //  items) whose content mirrors the Person editor's picker popovers — a
 //  keyboard-navigable search field over a list of rows, with unselectable rows
-//  grayed out. Used by the PointMap move-points picker and the Search window's
-//  add/remove-collection pickers. The interior (PickerListView) is also
-//  embeddable on its own in an anchored popover — the Person editor's Offices
-//  picker — with an optional trailing accessory row ("Create office …").
+//  grayed out. Used by the PointMap move-points picker, the Instances tab's
+//  office-query picker and the Search window's "Add to collection…" picker.
+//  The interior (PickerListView) is also embeddable on its own in an anchored
+//  popover — the Person editor's Offices picker. Either presentation can offer
+//  a trailing "create what was typed" row (PickerPanelCreateRow): "Create
+//  office …" in the Offices picker, "Create collection …" in the Search
+//  window's.
 //
 
 import AppKit
@@ -69,6 +72,18 @@ struct PickerPanelAccessoryRow {
     let action: () -> Void
 }
 
+/// A picker's "create what was typed" row — the standard accessory row, see
+/// `PickerPanelState.offerCreateRow`.
+struct PickerPanelCreateRow {
+    /// The row's label for the typed (trimmed) text, e.g. "Create office “Consul”".
+    let title: (String) -> String
+    /// Creates the thing named by the typed text and does with it what picking
+    /// an existing row does. Returns the reason when it can't be created — the
+    /// picker then stays open with that in red under the list — or nil once
+    /// it is done.
+    let create: (String) -> String?
+}
+
 @MainActor
 final class PickerPanelController: ObservableObject {
     private weak var panel: HyperlinkSearchPanel?
@@ -77,12 +92,16 @@ final class PickerPanelController: ObservableObject {
     /// Whether the picker panel is currently on screen.
     var isPresented: Bool { panel != nil }
 
+    /// `createRow`, when given, is offered below the list (see
+    /// `PickerPanelState.offerCreateRow`); a successful create closes the
+    /// panel, as choosing a row does.
     func present(
         from window: NSWindow?,
         title: String,
         placeholder: String,
         emptyText: String,
         items: [PickerPanelItem],
+        createRow: PickerPanelCreateRow? = nil,
         onSelect: @escaping (PickerPanelItem) -> Void
     ) {
         guard let window else { return }
@@ -101,6 +120,15 @@ final class PickerPanelController: ObservableObject {
                 self?.close()
             }
         )
+        if let createRow {
+            popupState.offerCreateRow(PickerPanelCreateRow(title: createRow.title) { [weak self] name in
+                let failure = createRow.create(name)
+                if failure == nil {
+                    self?.close()
+                }
+                return failure
+            })
+        }
         self.popupState = popupState
 
         let panel = HyperlinkSearchPanel.makePopup(size: NSSize(width: 300, height: 320), delegate: popupState)
@@ -109,6 +137,7 @@ final class PickerPanelController: ObservableObject {
         panel.setContentSize(hostingView.fittingSize)
         panel.showCentered(over: window)
 
+        popupState.panel = panel
         self.panel = panel
     }
 
@@ -147,6 +176,10 @@ final class PickerPanelState: NSObject, ObservableObject, NSWindowDelegate {
     /// (nil = no row). Settable after init so the closure can reference the
     /// state (e.g. to surface an errorMessage).
     var accessoryRowProvider: ((String) -> PickerPanelAccessoryRow?)?
+
+    /// The centered panel showing this state; nil in a popover, which sizes
+    /// itself.
+    weak var panel: NSPanel?
 
     init(
         title: String,
@@ -194,7 +227,49 @@ final class PickerPanelState: NSObject, ObservableObject, NSWindowDelegate {
         return ids
     }
 
+    /// Installs the standard "create what was typed" accessory row: offered
+    /// while the trimmed search text is non-empty and no listed row has exactly
+    /// that title (case-insensitively — the existing one is there to pick).
+    /// Arrow-key navigable like every accessory row, and the highlighted row
+    /// when nothing else matches, so typing a new name and pressing Return
+    /// creates it.
+    func offerCreateRow(_ createRow: PickerPanelCreateRow) {
+        accessoryRowProvider = { [weak self] trimmed in
+            guard !trimmed.isEmpty,
+                  let self,
+                  !self.filteredItems.contains(where: { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame })
+            else { return nil }
+            return PickerPanelAccessoryRow(title: createRow.title(trimmed)) { [weak self] in
+                // errorMessage only — the picker must stay open on a failed
+                // create so the red error line shows.
+                if let failure = createRow.create(trimmed) {
+                    self?.errorMessage = failure
+                }
+            }
+        }
+    }
+
+    /// Re-fits the borderless panel to the SwiftUI content after its height
+    /// changes (the error line appearing or going), keeping the top edge
+    /// pinned — as the Add Point popup does. Async because the change is
+    /// reported during a SwiftUI view update. Nothing to do in a popover.
+    func panelContentDidResize() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let panel = self.panel, let contentView = panel.contentView else { return }
+            let fittingSize = contentView.fittingSize
+            guard fittingSize.height > 0, abs(fittingSize.height - panel.frame.height) > 0.5 else { return }
+            var frame = panel.frame
+            frame.origin.y -= fittingSize.height - frame.size.height
+            frame.size.height = fittingSize.height
+            panel.setFrame(frame, display: true)
+        }
+    }
+
     func searchTextDidChange() {
+        // An error is about the text that was typed (a refused create).
+        if errorMessage != nil {
+            errorMessage = nil
+        }
         if let itemsProvider {
             providedItems = itemsProvider(trimmedSearchText)
         }
@@ -389,6 +464,9 @@ private struct PickerPanelView: View {
         }
         .padding(12)
         .frame(width: 300)
+        .onChange(of: state.errorMessage) { _, _ in
+            state.panelContentDidResize()
+        }
         .popupPanelChrome(fill: .windowBackgroundColor)
     }
 }

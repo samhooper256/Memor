@@ -299,7 +299,10 @@ struct SearchWindowView: View {
 
     /// Opens the collection picker for "Add to collection…". Every collection
     /// is listed, unfiltered by the selection's current memberships — adds
-    /// skip instances already in the collection.
+    /// skip instances already in the collection. Typed text that names no
+    /// collection is offered as "Create collection …" below the list, like the
+    /// Person editor's "Create office …": the new collection gets the
+    /// instances.
     private func presentAddToCollectionPicker(instanceIDs: Set<Int64>) {
         guard !instanceIDs.isEmpty else { return }
         let collections = (try? appDatabase.fetchCollections()) ?? []
@@ -310,7 +313,11 @@ struct SearchWindowView: View {
             title: "Add \(count) \(noun) to…",
             placeholder: "Search collections…",
             emptyText: "No matching collections.",
-            items: collections.map { PickerPanelItem(id: $0.id, title: $0.name) }
+            items: collections.map { PickerPanelItem(id: $0.id, title: $0.name) },
+            createRow: PickerPanelCreateRow(
+                title: { "Create collection \u{201C}\($0)\u{201D}" },
+                create: { createCollection(named: $0, adding: instanceIDs) }
+            )
         ) { collection in
             Task {
                 await applyCollectionMembership(
@@ -320,6 +327,36 @@ struct SearchWindowView: View {
                 )
             }
         }
+    }
+
+    /// The picker's "Create collection …" row: creates the collection at once
+    /// and adds the instances to it. Returns the reason when the name is
+    /// refused (the picker shows it and stays open), nil once the collection
+    /// exists. Same name rules as Add Collection on the Collections page.
+    private func createCollection(named name: String, adding instanceIDs: Set<Int64>) -> String? {
+        if AppDatabase.nameStartsWithDigit(name) {
+            return "A collection name cannot start with a digit."
+        }
+        let collection: Collection
+        do {
+            collection = try appDatabase.createCollection(name: name)
+        } catch {
+            return "Failed to create collection."
+        }
+        Task {
+            let didAdd = await applyCollectionMembership(
+                instanceIDs: instanceIDs,
+                collectionID: collection.id,
+                adding: true
+            )
+            if !didAdd {
+                // The add announces its own write; when it fails the new
+                // (empty) collection still has to reach the pages listing them.
+                NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
+                windowState.notifyCollectionsDataChange()
+            }
+        }
+        return nil
     }
 
     /// The "Remove from collection" submenu: every collection holding at least
@@ -346,8 +383,10 @@ struct SearchWindowView: View {
         .disabled(memberships.isEmpty)
     }
 
+    /// Returns whether the change was written.
     @MainActor
-    private func applyCollectionMembership(instanceIDs: Set<Int64>, collectionID: Int64, adding: Bool) async {
+    @discardableResult
+    private func applyCollectionMembership(instanceIDs: Set<Int64>, collectionID: Int64, adding: Bool) async -> Bool {
         do {
             if adding {
                 try appDatabase.addInstances(Array(instanceIDs), toCollectionID: collectionID)
@@ -362,8 +401,10 @@ struct SearchWindowView: View {
             // Membership edits can change what a collection:-based search matches.
             await runSearch(for: debouncedSearchQuery)
             errorMessage = nil
+            return true
         } catch {
             errorMessage = adding ? "Failed to add to collection." : "Failed to remove from collection."
+            return false
         }
     }
 

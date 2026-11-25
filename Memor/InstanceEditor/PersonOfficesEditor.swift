@@ -514,28 +514,24 @@ private struct OfficeAddButton: View {
         )
         // Unlike bare names, office names must not duplicate — the create row
         // hides when an exact (case-insensitive) match exists.
-        state.accessoryRowProvider = { [weak state] trimmed in
-            guard !trimmed.isEmpty,
-                  let state,
-                  !state.filteredItems.contains(where: { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame })
-            else { return nil }
-            return PickerPanelAccessoryRow(title: "Create office \u{201C}\(trimmed)\u{201D}") { [weak state] in
+        state.offerCreateRow(PickerPanelCreateRow(
+            title: { "Create office \u{201C}\($0)\u{201D}" },
+            create: { name in
                 // Creates the office row immediately (a draft entry needs a
                 // concrete office id, and other windows should see the new
                 // office live). If the draft is later discarded, a 0-holder
                 // office remains — visible and deletable in Manage Offices.
                 do {
-                    let officeID = try appDatabase.createOffice(name: trimmed)
+                    let officeID = try appDatabase.createOffice(name: name)
                     NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
-                    onSelectOffice(officeID, trimmed)
+                    onSelectOffice(officeID, name)
                     pickerState = nil
+                    return nil
                 } catch {
-                    // errorMessage only — the popover must stay open on a
-                    // failed create so the red error line shows.
-                    state?.errorMessage = (error as? DatabaseError)?.message ?? "Failed to create office."
+                    return (error as? DatabaseError)?.message ?? "Failed to create office."
                 }
             }
-        }
+        ))
         return state
     }
 }
