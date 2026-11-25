@@ -5,10 +5,11 @@
 //  Standalone window for managing the offices Person instances can hold
 //  ("Edit Offices" on the Person type detail page): searchable list with
 //  per-office holder counts, add/delete (confirmation spells out the cascade
-//  when the office has holders), right-click rename, and a debounced
-//  per-office Description editor. Refreshes live on memorDidChangeDatabase so
-//  offices created from the instance editor's picker (or MCP) appear
-//  immediately.
+//  when the office has holders), rename in place (double-click a row, or
+//  right-click → Rename: the name becomes a text field in the row), and a
+//  debounced per-office Description editor. Refreshes live on
+//  memorDidChangeDatabase so offices created from the instance editor's
+//  picker (or MCP) appear immediately.
 //
 
 import Combine
@@ -25,6 +26,16 @@ final class ManageOfficesWindowState: ObservableObject {
     }
 }
 
+/// One rename in place: the office whose row shows the text field, the text
+/// in it, and the message under it when a commit was refused. `id` tells a
+/// late callback from an earlier rename's text field apart from this one.
+private struct OfficeRename {
+    let id = UUID()
+    let officeID: Int64
+    var text: String
+    var errorMessage: String?
+}
+
 struct ManageOfficesWindowView: View {
     let appDatabase: AppDatabase
     @EnvironmentObject private var windowState: ManageOfficesWindowState
@@ -36,7 +47,10 @@ struct ManageOfficesWindowView: View {
     @State private var isAddPresented = false
     @State private var newOfficeName = ""
     @State private var addErrorMessage: String?
-    @State private var renameTarget: OfficeSummary?
+    @State private var activeRename: OfficeRename?
+    // The rename field is the instance editor's text view, which reports to a
+    // focus controller; this window has just the one field.
+    @StateObject private var renameFocusController = AddInstanceFieldFocusController()
     @State private var deleteTarget: OfficeSummary?
     @State private var isDeleteConfirmationPresented = false
 
@@ -98,7 +112,10 @@ struct ManageOfficesWindowView: View {
             guard let office = selectedOffice, descriptionDraft != office.description else { return }
             scheduleDescriptionSave()
         }
-        .onDisappear { flushPendingDescriptionSave() }
+        .onDisappear {
+            finishRename()
+            flushPendingDescriptionSave()
+        }
         .closesWindowOnEscape()
         .alert(
             "Delete office \u{201C}\(deleteTarget?.name ?? "")\u{201D}?",
@@ -121,6 +138,7 @@ struct ManageOfficesWindowView: View {
     private var toolbar: some View {
         HStack(spacing: 8) {
             Button {
+                finishRename()
                 newOfficeName = ""
                 addErrorMessage = nil
                 isAddPresented = true
@@ -200,8 +218,23 @@ struct ManageOfficesWindowView: View {
     private func officeRow(_ office: OfficeSummary) -> some View {
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(office.name)
-                    .lineLimit(1)
+                if let rename = activeRename, rename.officeID == office.id {
+                    OfficeRenameField(
+                        text: renameText(for: rename.id),
+                        focusController: renameFocusController,
+                        onCommit: { finishRename(keepsEditingOnError: true) },
+                        onCancel: { activeRename = nil },
+                        onLoseFocus: { renameFieldDidLoseFocus(rename.id) }
+                    )
+                    if let message = rename.errorMessage {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                } else {
+                    Text(office.name)
+                        .lineLimit(1)
+                }
                 DescriptionDisplay(office.description)
             }
 
@@ -217,23 +250,106 @@ struct ManageOfficesWindowView: View {
         .padding(.vertical, 8)
         .contentShape(Rectangle())
         .background(selectedOfficeID == office.id ? Color.accentColor.opacity(0.18) : Color.clear)
+        .background {
+            // Double-click renames. While this row IS being renamed the
+            // double-click belongs to its text field (it selects a word).
+            RowDoubleClickCatcher {
+                guard activeRename?.officeID != office.id else { return false }
+                beginRename(office)
+                return true
+            }
+        }
         .onTapGesture {
+            // A click on another row ends the rename, as clicking away from
+            // the field does; one on this row's own margins leaves it be.
+            if activeRename?.officeID != office.id {
+                finishRename()
+            }
             selectedOfficeID = office.id
         }
         .contextMenu {
-            Button("Rename…") {
-                renameTarget = office
+            Button("Rename") {
+                beginRename(office)
             }
         }
-        .popover(item: scopedPopoverItem($renameTarget, to: office), arrowEdge: .bottom) { target in
-            RenamePopover(
-                title: "Rename Office",
-                placeholder: "Office Name",
-                initialName: target.name,
-                onCommit: { commitRename(target, to: $0) },
-                onCancel: { renameTarget = nil }
-            )
+    }
+
+    // MARK: Rename in place
+
+    /// The rename field's text, tied to the rename it was made for: a field
+    /// SwiftUI has not yet taken down can't write into a later rename.
+    private func renameText(for renameID: UUID) -> Binding<String> {
+        Binding(
+            get: { activeRename?.id == renameID ? activeRename?.text ?? "" : "" },
+            set: { newValue in
+                guard activeRename?.id == renameID, activeRename?.text != newValue else { return }
+                activeRename?.text = newValue
+                activeRename?.errorMessage = nil
+            }
+        )
+    }
+
+    /// Puts the office's row into rename: its name becomes the text field
+    /// (which takes focus with the name selected). A rename in another row
+    /// ends first.
+    private func beginRename(_ office: OfficeSummary) {
+        guard activeRename?.officeID != office.id else { return }
+        finishRename()
+        selectedOfficeID = office.id
+        activeRename = OfficeRename(officeID: office.id, text: office.name)
+    }
+
+    /// Ends the rename in progress, saving the name. A blank or unchanged
+    /// name just ends it. A name the database refuses (a duplicate) keeps the
+    /// field open with the reason under it when `keepsEditingOnError` —
+    /// Return, where the caret is still in the field; anywhere else the user
+    /// has moved on, so the rename is dropped and the reason goes to the
+    /// window's error line.
+    private func finishRename(keepsEditingOnError: Bool = false) {
+        guard let rename = activeRename else { return }
+        let name = Self.singleLineName(rename.text)
+        guard !name.isEmpty,
+              let office = offices.first(where: { $0.id == rename.officeID }),
+              name != office.name
+        else {
+            activeRename = nil
+            return
         }
+        do {
+            try appDatabase.renameOffice(officeID: rename.officeID, name: name)
+            NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
+            activeRename = nil
+            reload()
+        } catch {
+            // Duplicate-name messages come from validatedOfficeName.
+            let message = (error as? DatabaseError)?.message ?? "Failed to rename office."
+            if keepsEditingOnError {
+                activeRename?.errorMessage = message
+            } else {
+                activeRename = nil
+                errorMessage = message
+            }
+        }
+    }
+
+    /// The rename field gave up keyboard focus — a click into the search box
+    /// or the description — which saves, like Return. Deferred a turn: the
+    /// field also resigns while SwiftUI takes it down, by which time its
+    /// rename has ended and there is nothing to do.
+    private func renameFieldDidLoseFocus(_ renameID: UUID) {
+        DispatchQueue.main.async {
+            guard activeRename?.id == renameID else { return }
+            finishRename()
+        }
+    }
+
+    /// A typed name as one line: Return never reaches the field's text, but a
+    /// paste can carry line breaks, which become spaces.
+    private static func singleLineName(_ text: String) -> String {
+        text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
     }
 
     // MARK: Description
@@ -307,27 +423,15 @@ struct ManageOfficesWindowView: View {
         }
     }
 
-    /// The rename popover's commit: nil once the office is renamed (the
-    /// popover closes), else the message it shows in place.
-    private func commitRename(_ office: OfficeSummary, to name: String) -> String? {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        do {
-            try appDatabase.renameOffice(officeID: office.id, name: trimmed)
-            NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
-            renameTarget = nil
-            reload()
-            errorMessage = nil
-            return nil
-        } catch {
-            // Blank/duplicate-name messages come from validatedOfficeName;
-            // the popover stays open so the user can correct the name.
-            return (error as? DatabaseError)?.message ?? "Failed to rename office."
-        }
-    }
-
     private func beginDelete() {
         guard let selectedID = selectedOfficeID else { return }
+        // A rename of the office being deleted is moot; one in another row
+        // (it stays selected only until a click elsewhere) is saved.
+        if activeRename?.officeID == selectedID {
+            activeRename = nil
+        } else {
+            finishRename()
+        }
         // Re-fetch the live holder count: the cached row can be stale (UI
         // instance-editor saves don't post memorDidChangeDatabase), and a
         // stale 0 would skip the cascade confirmation entirely.
@@ -368,9 +472,61 @@ struct ManageOfficesWindowView: View {
             if let selectedOfficeID, !offices.contains(where: { $0.id == selectedOfficeID }) {
                 self.selectedOfficeID = nil
             }
+            // The office being renamed was deleted elsewhere (MCP).
+            if let rename = activeRename, !offices.contains(where: { $0.id == rename.officeID }) {
+                activeRename = nil
+            }
             errorMessage = nil
         } catch {
             errorMessage = "Failed to load offices."
         }
+    }
+}
+
+/// The text field a row's name turns into while it is renamed: the instance
+/// editor's own text view — monospaced, HTML tags and entities highlighted —
+/// kept to one line that grows only when a long name wraps. It takes focus
+/// with the name selected as it appears; Return or Tab saves, Escape cancels.
+private struct OfficeRenameField: View {
+    /// One line of the monospaced editor font + the text view's 4pt insets.
+    private static let minimumHeight: CGFloat = 24
+    /// The focus controller's key for this field — the window's only one.
+    private static let fieldID: Int64 = 1
+
+    @Binding var text: String
+    let focusController: AddInstanceFieldFocusController
+    let onCommit: () -> Void
+    let onCancel: () -> Void
+    let onLoseFocus: () -> Void
+
+    @State private var editorHeight: CGFloat = minimumHeight
+    // @FocusState can't observe an NSTextView, so the chrome's focus stroke is
+    // driven by the text view's own first-responder callback.
+    @State private var isFocused = false
+
+    var body: some View {
+        InstanceTextView(
+            text: $text,
+            focusController: focusController,
+            fieldID: Self.fieldID,
+            onSubmit: onCommit,
+            onRequestHyperlink: nil,
+            onContentHeightChange: { contentHeight in
+                editorHeight = max(Self.minimumHeight, contentHeight)
+            },
+            onMoveToNextField: onCommit,
+            onMoveToPreviousField: onCommit,
+            onFocusChange: { focused in
+                isFocused = focused
+                if !focused {
+                    onLoseFocus()
+                }
+            },
+            onReturn: onCommit,
+            onCancel: onCancel,
+            focusesOnAppear: true
+        )
+        .frame(maxWidth: .infinity, minHeight: editorHeight, maxHeight: editorHeight)
+        .solidFocusFieldChrome(isFocused: isFocused)
     }
 }

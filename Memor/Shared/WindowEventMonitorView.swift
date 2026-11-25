@@ -93,6 +93,54 @@ struct WindowEscapeKeyHandler: NSViewRepresentable {
     }
 }
 
+// MARK: - Double-click
+
+/// Runs `onDoubleClick` for a left double-click over the view it backs — put
+/// in a row's `.background`. A monitor rather than `.onTapGesture(count: 2)`:
+/// beside a single-tap gesture that either holds every selecting click back
+/// for the double-click interval or leaves which of the two fires to SwiftUI.
+/// The row's own single tap still gets the first click.
+///
+/// Only the part of the row actually showing counts: a row scrolled out of
+/// its list still has a frame, lying under whatever is drawn beyond the
+/// list's edge. Return false to let the double-click through — a row whose
+/// text field should take it. (The map editors' own catcher,
+/// `MapDoubleClickCatcher`, reports the click's location instead.)
+struct RowDoubleClickCatcher: NSViewRepresentable {
+    let onDoubleClick: () -> Bool
+
+    func makeNSView(context: Context) -> CatcherView {
+        let view = CatcherView()
+        view.onDoubleClick = onDoubleClick
+        return view
+    }
+
+    func updateNSView(_ nsView: CatcherView, context: Context) {
+        nsView.onDoubleClick = onDoubleClick
+    }
+
+    final class CatcherView: WindowEventMonitorView {
+        var onDoubleClick: (() -> Bool)?
+
+        override class var monitoredEvents: NSEvent.EventTypeMask { .leftMouseDown }
+
+        // Clicks pass through to the row; the monitor does the catching.
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func handleMonitoredEvent(_ event: NSEvent) -> NSEvent? {
+            // `visibleRect` alone is not enough: a view that doesn't clip to
+            // its bounds reports everything its scroll view shows, so every
+            // row would claim a click on any row.
+            let showing = bounds.intersection(visibleRect)
+            guard event.clickCount == 2,
+                  showing.contains(convert(event.locationInWindow, from: nil)),
+                  onDoubleClick?() == true
+            else { return event }
+            return nil
+        }
+    }
+}
+
 // MARK: - Fixed-key predicates
 
 extension NSEvent {

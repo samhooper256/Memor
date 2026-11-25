@@ -379,6 +379,15 @@ struct InstanceTextView: NSViewRepresentable {
     // First-responder tracking for AppKit-chromed hosts (solidFocusFieldChrome) —
     // @FocusState can't observe an NSTextView.
     var onFocusChange: ((Bool) -> Void)? = nil
+    // The three below are for a one-line host that edits in place (the Manage
+    // Offices rename field); the instance editor's fields leave them unset.
+    // Return/Enter, with or without Shift, runs this instead of inserting
+    // "<br>" or a newline.
+    var onReturn: (() -> Void)? = nil
+    // Escape runs this instead of the text view's word completion.
+    var onCancel: (() -> Void)? = nil
+    // Takes keyboard focus, with its text selected, when it joins a window.
+    var focusesOnAppear: Bool = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(
@@ -421,6 +430,9 @@ struct InstanceTextView: NSViewRepresentable {
         }
         textView.onRequestHyperlink = onRequestHyperlink
         textView.onFocusChange = onFocusChange
+        textView.onReturn = onReturn
+        textView.onCancel = onCancel
+        textView.focusesOnAppear = focusesOnAppear
 
         if let textContainer = textView.textContainer {
             textContainer.widthTracksTextView = true
@@ -466,6 +478,8 @@ struct InstanceTextView: NSViewRepresentable {
         (textView as? CommandAwareTextView)?.onRequestHyperlink = onRequestHyperlink
         (textView as? CommandAwareTextView)?.dedupesTrailingLineBreak = dedupesTrailingLineBreak
         (textView as? CommandAwareTextView)?.onFocusChange = onFocusChange
+        (textView as? CommandAwareTextView)?.onReturn = onReturn
+        (textView as? CommandAwareTextView)?.onCancel = onCancel
         focusController.register(textView, fieldID: fieldID)
         context.coordinator.updateContentHeight(for: textView)
     }
@@ -624,6 +638,25 @@ struct InstanceTextView: NSViewRepresentable {
         // When true, pressing Enter at the end of a line that already ends with
         // "<br>" inserts only a newline instead of another "<br>" + newline.
         var dedupesTrailingLineBreak = false
+        // One-line hosts (see InstanceTextView): Return/Enter and Escape.
+        var onReturn: (() -> Void)?
+        var onCancel: (() -> Void)?
+        var focusesOnAppear = false
+        private var didTakeInitialFocus = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard focusesOnAppear, !didTakeInitialFocus, window != nil else { return }
+            didTakeInitialFocus = true
+            // Deferred a turn: the view joins its window in the middle of a
+            // SwiftUI update, and taking focus reports through onFocusChange,
+            // which writes the host's state.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window else { return }
+                window.makeFirstResponder(self)
+                self.selectAll(nil)
+            }
+        }
 
         private struct PendingEntityRevert {
             let entityRange: NSRange
@@ -749,6 +782,14 @@ struct InstanceTextView: NSViewRepresentable {
         }
 
         override func doCommand(by selector: Selector) {
+            // Escape reaches a text view as complete: (its built-in word
+            // completion), not cancelOperation:.
+            if let onCancel,
+               selector == #selector(NSTextView.complete(_:)) || selector == #selector(NSResponder.cancelOperation(_:)) {
+                onCancel()
+                return
+            }
+
             if commandHandler?(selector) == true {
                 return
             }
@@ -765,6 +806,14 @@ struct InstanceTextView: NSViewRepresentable {
 
             // Return key (36) and numpad Enter (76)
             let isReturnKey = event.keyCode == 36 || event.keyCode == 76
+            // A one-line host takes Return itself (Shift or not; Enter carries
+            // the numeric-pad flag). Not while an input method is composing —
+            // that Return confirms the composition.
+            if isReturnKey, let onReturn, !hasMarkedText(),
+               modifierFlags.isDisjoint(with: [.command, .control, .option]) {
+                onReturn()
+                return
+            }
             if isReturnKey {
                 if modifierFlags == [] {
                     // Plain Return: insert <br> then a newline. If the caret already
