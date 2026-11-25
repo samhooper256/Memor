@@ -39,8 +39,10 @@ struct SearchAutocompleteProvider {
                 SearchAutocompleteCandidate(name: $0.name, id: $0.id)
             }
         case .office:
+            // Display names: what `office:` matches, and all a search
+            // component can carry (a stored name with a link has quotes).
             return ((try? appDatabase.fetchOffices()) ?? []).map {
-                SearchAutocompleteCandidate(name: $0.name, id: nil)
+                SearchAutocompleteCandidate(name: $0.displayName, id: nil)
             }
         case .queryTypeName:
             return queryTypeNameCandidates(typeArgument: queryTypeTypeArgument)
@@ -87,7 +89,7 @@ struct SearchAutocompleteProvider {
             names = ((try? appDatabase.fetchQueryTypes(forTypeID: type.id)) ?? []).map(\.name)
             if type.isPerson {
                 names += PersonQueryKind.allCases.map(\.displayName)
-                names += ((try? appDatabase.fetchOffices()) ?? []).map(\.name)
+                names += ((try? appDatabase.fetchOffices()) ?? []).map(\.displayName)
             }
         }
         // The parser matches these NOCASE, so a name listed twice (a user

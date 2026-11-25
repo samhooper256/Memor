@@ -130,7 +130,8 @@ struct PersonQueryChecklist: View {
                 kind: .office,
                 partnerEntryID: nil,
                 officeEntryID: office.id,
-                title: office.officeName,
+                // A checkbox label is plain text: the office's display name.
+                title: AppDatabase.officeDisplayName(office.officeName),
                 showsEmptyWarning: false,
                 isEnabled: office.isOfficeQueryEnabled,
                 interval: office.officeQueryInterval,

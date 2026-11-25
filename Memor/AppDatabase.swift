@@ -251,6 +251,16 @@ struct AppDatabase {
             try db.execute(sql: "PRAGMA foreign_keys = ON")
             try db.execute(sql: "PRAGMA journal_mode = WAL")
             try db.execute(sql: "PRAGMA synchronous = NORMAL")
+
+            // The app's one custom SQL function: an office name as it is
+            // displayed (see officeDisplayName). NULL in, NULL out.
+            db.add(function: DatabaseFunction(
+                Self.officeDisplayNameSQLFunction,
+                argumentCount: 1,
+                pure: true
+            ) { values in
+                String.fromDatabaseValue(values[0]).map(Self.officeDisplayName)
+            })
         }
 
         dbQueue = try DatabaseQueue(path: databasePath, configuration: configuration)
@@ -6554,9 +6564,9 @@ struct AppDatabase {
             // only on Person instances, so the clause is inert for every other
             // type (same precedent as .noQueries' person clause). In query
             // contexts this matches ALL of a holder's queries, like
-            // .collection.
-            var arguments = StatementArguments()
-            arguments += [officeName]
+            // .collection. The name is the office's DISPLAY name (or its
+            // stored one) — see officeNameMatchCondition.
+            let nameMatch = Self.officeNameMatchCondition(column: "office.name", name: officeName)
             return (
                 """
                 EXISTS (
@@ -6565,10 +6575,10 @@ struct AppDatabase {
                     JOIN office
                         ON office.id = person_office.office_id
                     WHERE person_office.instance_id = \(tableAlias).id
-                        AND office.name = ? COLLATE NOCASE
+                        AND \(nameMatch.sql)
                 )
                 """,
-                arguments
+                nameMatch.arguments
             )
 
         case .noQueries:
@@ -6697,8 +6707,9 @@ struct AppDatabase {
     // The person_query predicate for a `qt:` second argument. A fixed
     // PersonQueryKind display name (NOCASE) matches that kind — "Children with"
     // matches every partnership's query and "Office" every holding's — and an
-    // office name (NOCASE) matches that office's per-office queries. The
-    // alternatives are OR'd, so a name that is both matches either.
+    // office's name (its display name, or its stored one; NOCASE) matches
+    // that office's per-office queries. The alternatives are OR'd, so a name
+    // that is both matches either.
     nonisolated static func personQueryTypePredicate(
         queryTypeName: String,
         alias: String
@@ -6709,8 +6720,10 @@ struct AppDatabase {
             alternatives.append("\(alias).kind = ?")
             arguments += [kind.rawValue]
         }
-        alternatives.append("(\(alias).kind = ? AND \(alias).office_id IN (SELECT id FROM office WHERE name = ? COLLATE NOCASE))")
-        arguments += [PersonQueryKind.office.rawValue, queryTypeName]
+        let nameMatch = officeNameMatchCondition(column: "name", name: queryTypeName)
+        alternatives.append("(\(alias).kind = ? AND \(alias).office_id IN (SELECT id FROM office WHERE \(nameMatch.sql)))")
+        arguments += [PersonQueryKind.office.rawValue]
+        arguments += nameMatch.arguments
         return ("(\(alternatives.joined(separator: " OR ")))", arguments)
     }
 
@@ -6818,14 +6831,15 @@ struct AppDatabase {
         db: Database
     ) throws {
         for officeName in Set(officeNames) {
+            let nameMatch = Self.officeNameMatchCondition(column: "name", name: officeName)
             let matchingOfficeName = try String.fetchOne(
                 db,
                 sql: """
                     SELECT name
                     FROM office
-                    WHERE name = ? COLLATE NOCASE
+                    WHERE \(nameMatch.sql)
                     """,
-                arguments: [officeName]
+                arguments: nameMatch.arguments
             )
 
             if matchingOfficeName == nil {

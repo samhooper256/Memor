@@ -358,7 +358,9 @@ struct PersonOfficesEditor: View {
         let linkedHoldingIDs = Set(refs.wrappedValue.compactMap(\.holdingID))
         // (index, stint) pairs keep the ORIGINAL term numbering for labels.
         let available = stints.enumerated().filter { !linkedHoldingIDs.contains($0.element.personOfficeID) }
-        let officeName = formatFieldDisplayValue(entry.officeName)
+        // Plain text for the alerts below — a String, since an AttributedString
+        // interpolates with its attribute dump ("Name {\n}").
+        let officeName = AppDatabase.officeDisplayName(entry.officeName)
 
         if available.isEmpty {
             DispatchQueue.main.async {
@@ -498,11 +500,14 @@ private struct OfficeAddButton: View {
                 // already holds adds another stint (a second card).
                 let candidates = (try? appDatabase.fetchOfficeCandidates(matching: query)) ?? []
                 return candidates.map { candidate in
-                    PickerPanelItem(id: candidate.id, title: candidate.name)
+                    PickerPanelItem(id: candidate.id, title: candidate.displayName)
                 }
             },
             onSelect: { item in
-                onSelectOffice(item.id, item.title)
+                // Rows list display names; the card keeps the STORED name
+                // (its chip renders it, bold and italic included).
+                let storedName = (try? appDatabase.fetchOffice(officeID: item.id))?.name ?? item.title
+                onSelectOffice(item.id, storedName)
                 pickerState = nil
             },
             onClose: { pickerState = nil }

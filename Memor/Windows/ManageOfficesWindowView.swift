@@ -67,7 +67,8 @@ struct ManageOfficesWindowView: View {
     private var filteredOffices: [OfficeSummary] {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return offices }
-        return offices.filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+        // By what the rows show: a link's markup is not part of the name.
+        return offices.filter { $0.displayName.localizedCaseInsensitiveContains(trimmed) }
     }
 
     private var selectedOffice: OfficeSummary? {
@@ -122,7 +123,7 @@ struct ManageOfficesWindowView: View {
         }
         .closesWindowOnEscape()
         .alert(
-            "Delete office \u{201C}\(deleteTarget?.name ?? "")\u{201D}?",
+            "Delete office \u{201C}\(deleteTarget?.displayName ?? "")\u{201D}?",
             isPresented: $isDeleteConfirmationPresented
         ) {
             Button("Delete", role: .destructive) {
@@ -239,7 +240,10 @@ struct ManageOfficesWindowView: View {
                             .foregroundStyle(.red)
                     }
                 } else {
-                    Text(office.name)
+                    // Partially rendered like an instance row: a link shows
+                    // as its text, bold and italic as themselves. The stored
+                    // HTML is what the rename field edits.
+                    Text(formatFieldDisplayValue(office.name))
                         .lineLimit(1)
                 }
                 DescriptionDisplay(office.description)
@@ -267,8 +271,9 @@ struct ManageOfficesWindowView: View {
             }
         }
         .onTapGesture {
-            // A click on another row ends the rename, as clicking away from
-            // the field does; one on this row's own margins leaves it be.
+            // A click on another row ends the rename (saving it), as clicking
+            // into the search box does. Selecting the row being renamed is
+            // no reason to end it.
             if activeRename?.officeID != office.id {
                 finishRename()
             }
@@ -363,7 +368,7 @@ struct ManageOfficesWindowView: View {
 
     private var descriptionPanel: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Description — \(selectedOffice?.name ?? "")")
+            Text("Description — \(selectedOffice?.displayName ?? "")")
                 .font(.subheadline)
                 .fontWeight(.medium)
 

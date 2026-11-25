@@ -1206,7 +1206,11 @@ enum MemorMCPTools {
                 }
                 itemOfficeIDs.append(id)
             } else if let name = try item.optionalString("office_name") {
-                guard let office = allOffices.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
+                // The stored name or what it displays (a name may hold HTML).
+                guard let office = allOffices.first(where: {
+                    $0.name.caseInsensitiveCompare(name) == .orderedSame
+                        || $0.displayName.caseInsensitiveCompare(name) == .orderedSame
+                }) else {
                     throw MemorMCPToolError(message: "\(label): no office named \u{201C}\(name)\u{201D} exists. Use create_office first (offices are never created implicitly).")
                 }
                 itemOfficeIDs.append(office.id)
@@ -2103,7 +2107,9 @@ enum MemorMCPTools {
         those instances' queries), e.g. "office:U.S. President". Matches by holding regardless of whether the \
         office's built-in query is enabled (use qt:Person:officeName for enabled office queries only). \
         Case-insensitive; an unknown office name is an error. Name only — no ID form, since office names may \
-        start with a digit.
+        start with a digit. An office whose stored name contains HTML (a link) is named by its text, the \
+        display_name list_offices reports: office:"U.S. President" matches <a href="id:12">U.S.</a> President. \
+        The same goes for an office's name in qt:Person:officeName.
         - id:number — restrict to the single instance with this ID.
         - OR — match if either neighboring component matches (e.g. type:Term OR type:Concept).
         - NOT — exclude whatever the following component matches (e.g. NOT col:Archived).
@@ -2889,7 +2895,7 @@ enum MemorMCPTools {
 
             Tool(
                 name: "update_person_offices",
-                description: "Edit a Person instance's office holdings. A person may hold the same office multiple times — each item is one STINT (term) with its own dates, note, and succession links. `offices` is the COMPLETE ordered list of stints: an omitted stint is REMOVED (deleting that stint's succession links; the office's per-office query — one per office, however many stints — loses its SRS progress only when the office's LAST stint is removed — irreversible). Each item names an EXISTING office via exactly one of office_id / office_name (case-insensitive; unknown names are an error — offices are never created implicitly, use create_office first). Items match existing stints by `person_office_id` (from get_instance; must belong to this person and that office); items WITHOUT it consume the person's remaining unmatched stints of that office positionally (item order vs the person's current order), and left-over items create new stints. Optional per item: when_began, when_ended, note (freetext; absent keys keep the matched stint's values), predecessors, successors (COMPLETE ordered arrays for that stint; absent keeps current; each entry is a Person instance id, a bare-name string for someone without an instance, or {\"instance_id\", \"person_office_id\"} naming a specific stint of the peer. A plain instance id is resolved automatically: peer doesn't hold the office → it is AUTO-ADDED to them with empty fields; exactly one stint → that stint; several stints → error, pass person_office_id. Instance links are reciprocal — if A precedes B then B succeeds A; bare names live only on this person's side, carry no reciprocity, and cannot repeat within one stint's side), and query_enabled (the office's shared built-in query; enabled iff ANY of that office's items says true; default keeps current / false for new offices). Returns the person's updated relations (including per-stint person_office_id values) plus reset_query_count (non-zero when the Person type's reset-on-connection-change option is on).",
+                description: "Edit a Person instance's office holdings. A person may hold the same office multiple times — each item is one STINT (term) with its own dates, note, and succession links. `offices` is the COMPLETE ordered list of stints: an omitted stint is REMOVED (deleting that stint's succession links; the office's per-office query — one per office, however many stints — loses its SRS progress only when the office's LAST stint is removed — irreversible). Each item names an EXISTING office via exactly one of office_id / office_name (case-insensitive, the office's name or display_name; unknown names are an error — offices are never created implicitly, use create_office first). Items match existing stints by `person_office_id` (from get_instance; must belong to this person and that office); items WITHOUT it consume the person's remaining unmatched stints of that office positionally (item order vs the person's current order), and left-over items create new stints. Optional per item: when_began, when_ended, note (freetext; absent keys keep the matched stint's values), predecessors, successors (COMPLETE ordered arrays for that stint; absent keeps current; each entry is a Person instance id, a bare-name string for someone without an instance, or {\"instance_id\", \"person_office_id\"} naming a specific stint of the peer. A plain instance id is resolved automatically: peer doesn't hold the office → it is AUTO-ADDED to them with empty fields; exactly one stint → that stint; several stints → error, pass person_office_id. Instance links are reciprocal — if A precedes B then B succeeds A; bare names live only on this person's side, carry no reciprocity, and cannot repeat within one stint's side), and query_enabled (the office's shared built-in query; enabled iff ANY of that office's items says true; default keeps current / false for new offices). Returns the person's updated relations (including per-stint person_office_id values) plus reset_query_count (non-zero when the Person type's reset-on-connection-change option is on).",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -2928,7 +2934,7 @@ enum MemorMCPTools {
 
             Tool(
                 name: "list_offices",
-                description: "List every office (the shared entities Person instances can hold, e.g. \"U.S. President\"), each with id, name, description, and holder_count (how many Person instances hold it). Optional `query` filters by name substring (case-insensitive).",
+                description: "List every office (the shared entities Person instances can hold, e.g. \"U.S. President\"), each with id, name, display_name, description, and holder_count (how many Person instances hold it). name is stored as HTML, like a field value, and may contain markup such as a link (<a href=\"id:12\">U.S.</a> President); display_name is its text with the markup dropped (U.S. President) — what the app's lists show and what office: and qt:Person: search components match. Optional `query` filters by display_name substring (case-insensitive).",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -2938,7 +2944,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "create_office",
-                description: "Create a new office. Names are trimmed and must be unique case-insensitively. Offices must exist before they can be assigned to a Person via update_person_offices.",
+                description: "Create a new office. Names are trimmed, are HTML like a field value (a name may contain a link), and must be unique case-insensitively by their text with markup dropped (the display_name list_offices reports). Offices must exist before they can be assigned to a Person via update_person_offices.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3925,13 +3931,17 @@ private struct PersonSuccessionPeerDTO: Encodable {
 
 private struct OfficeSummaryDTO: Encodable {
     let id: Int64
+    /// As stored: HTML, like a field value.
     let name: String
+    /// `name` with its markup dropped — what the app shows and searches by.
+    let displayName: String
     let description: String
     let holderCount: Int
 
     init(_ office: OfficeSummary) {
         id = office.id
         name = office.name
+        displayName = office.displayName
         description = office.description
         holderCount = office.holderCount
     }

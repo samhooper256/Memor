@@ -520,7 +520,7 @@ struct InstancesPageView: View {
             title: "\(isEnabled ? "Enable" : "Disable") office query for \(count) \(noun)…",
             placeholder: "Search offices…",
             emptyText: "No matching offices.",
-            items: offices.map { PickerPanelItem(id: $0.id, title: $0.name) }
+            items: offices.map { PickerPanelItem(id: $0.id, title: $0.displayName) }
         ) { office in
             Task {
                 await applyOfficeQueryChange(

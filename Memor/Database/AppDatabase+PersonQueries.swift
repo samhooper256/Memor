@@ -227,7 +227,7 @@ extension AppDatabase {
                 kind: .office,
                 partnershipID: nil,
                 officeID: holding.officeID,
-                displayName: "Office: \(holding.officeName)"
+                displayName: officeQueryName(officeName: holding.officeName)
             )
         }
         return infos
@@ -797,7 +797,7 @@ extension AppDatabase {
             if let draftPartner {
                 queryTypeName = try Self.personChildrenWithDisplayName(db: db, partnerRef: draftPartner.partner)
             } else if kind == .office, let officeIndex {
-                queryTypeName = "Office: \(holdings[officeIndex].officeName)"
+                queryTypeName = Self.officeQueryName(officeName: holdings[officeIndex].officeName)
             } else {
                 queryTypeName = kind.displayName
             }
@@ -840,7 +840,7 @@ extension AppDatabase {
             guard let officeName = try fetchOfficeName(db: db, officeID: officeID) else {
                 return kind.displayName
             }
-            return "Office: \(officeName)"
+            return officeQueryName(officeName: officeName)
         }
         guard kind == .childrenWith, let partnershipID else { return kind.displayName }
         let partnerships = try fetchPersonPartnershipSummaries(db: db, personID: personID)

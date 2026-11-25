@@ -14,15 +14,23 @@ import GRDB
 /// One office row plus how many Person instances currently hold it.
 nonisolated struct OfficeSummary: Identifiable, Hashable {
     let id: Int64
+    /// As stored — HTML, like a field value: it may hold a link.
     let name: String
     let description: String
     let holderCount: Int
+
+    /// What lists and labels show (see `AppDatabase.officeDisplayName`).
+    var displayName: String { AppDatabase.officeDisplayName(name) }
 }
 
 /// A suggestion row in the editor's office picker.
 nonisolated struct OfficeCandidate: Identifiable, Hashable {
     let id: Int64
+    /// As stored — HTML, like a field value.
     let name: String
+
+    /// What the picker shows and searches.
+    var displayName: String { AppDatabase.officeDisplayName(name) }
 }
 
 /// One office stint, as read for rendering and the editor. A person may hold
@@ -39,18 +47,59 @@ nonisolated struct PersonOfficeHolding: Hashable {
 
 extension AppDatabase {
 
+    // MARK: - Display names
+
+    /// An office's name as everything outside rendered query HTML shows it:
+    /// partially rendered like a row label, as plain text — a link's tags
+    /// dropped and its text kept. The stored name is HTML (the Manage Offices
+    /// rename field takes ⌘K links) and goes into query HTML as is; this is
+    /// the form for lists, pickers, labels and query names, and the form the
+    /// search language matches (`office:`, `qt:Person:…`) — a stored name
+    /// with a link has quotes in it, which a search component can't carry.
+    nonisolated static func officeDisplayName(_ name: String) -> String {
+        fieldDisplayPlainText(name).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `officeDisplayName` as an SQL function of one argument, registered on
+    /// the connection in `AppDatabase.init` — so SQL can filter, match and
+    /// sort offices by what the user sees. App-only: the `sqlite3` tool
+    /// doesn't have it.
+    nonisolated static let officeDisplayNameSQLFunction = "memor_office_display_name"
+
+    /// The SQL test "the office name in `column` answers to `name`": its
+    /// display name or, as before names could hold HTML, its stored name;
+    /// NOCASE either way. Shared by `office:`, `qt:Person:…` and their
+    /// validation so the three can't disagree.
+    nonisolated static func officeNameMatchCondition(
+        column: String,
+        name: String
+    ) -> (sql: String, arguments: StatementArguments) {
+        (
+            "(\(column) = ? COLLATE NOCASE OR \(officeDisplayNameSQLFunction)(\(column)) = ? COLLATE NOCASE)",
+            [name, name]
+        )
+    }
+
+    /// "Office: {name}" — a per-office built-in query's name wherever query
+    /// types are listed (Study's header and Shift list, the Query Preview,
+    /// query search). Plain text, so the display name.
+    nonisolated static func officeQueryName(officeName: String) -> String {
+        "Office: \(officeDisplayName(officeName))"
+    }
+
     // MARK: - Office CRUD
 
-    /// Manager list + picker backing: every office (optionally name-filtered)
-    /// with its holder count. nil/blank query lists all. Holder counts are
-    /// DISTINCT people — a multi-stint holder counts once.
+    /// Manager list + picker backing: every office (optionally filtered by
+    /// display name) with its holder count, in display-name order. nil/blank
+    /// query lists all. Holder counts are DISTINCT people — a multi-stint
+    /// holder counts once.
     func fetchOffices(matching query: String? = nil) throws -> [OfficeSummary] {
         try dbQueue.read { db in
             var whereClause = ""
             var arguments: [DatabaseValue] = []
             let trimmed = (query ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                whereClause = "WHERE o.name LIKE ? ESCAPE '\\'"
+                whereClause = "WHERE \(Self.officeDisplayNameSQLFunction)(o.name) LIKE ? ESCAPE '\\'"
                 arguments.append("%\(Self.escapeSQLiteLikePattern(trimmed))%".databaseValue)
             }
             let rows = try Row.fetchAll(
@@ -61,7 +110,7 @@ extension AppDatabase {
                     LEFT JOIN person_office po ON po.office_id = o.id
                     \(whereClause)
                     GROUP BY o.id
-                    ORDER BY o.name COLLATE NOCASE, o.id
+                    ORDER BY \(Self.officeDisplayNameSQLFunction)(o.name) COLLATE NOCASE, o.id
                     """,
                 arguments: StatementArguments(arguments)
             )
@@ -89,8 +138,9 @@ extension AppDatabase {
         }
     }
 
-    /// Creates an office. Names are trimmed and unique case-insensitively
-    /// (pre-checked for a friendly error; the unique index backstops races).
+    /// Creates an office. Names are trimmed and unique case-insensitively by
+    /// what they display (pre-checked for a friendly error; the unique index
+    /// on the stored name backstops races).
     @discardableResult
     func createOffice(name: String, description: String = "") throws -> Int64 {
         try dbQueue.write { db in
@@ -155,14 +205,17 @@ extension AppDatabase {
         }
     }
 
-    /// Suggestion rows for the editor's office picker. Empty query lists all.
+    /// Suggestion rows for the editor's office picker, matched and ordered by
+    /// display name (the picker shows that, so a match must be visible in
+    /// it — and a link's markup must not match "a" or "id"). Empty query
+    /// lists all.
     func fetchOfficeCandidates(matching query: String) throws -> [OfficeCandidate] {
         try dbQueue.read { db in
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             var whereClause = ""
             var arguments: [DatabaseValue] = []
             if !trimmed.isEmpty {
-                whereClause = "WHERE name LIKE ? ESCAPE '\\'"
+                whereClause = "WHERE \(Self.officeDisplayNameSQLFunction)(name) LIKE ? ESCAPE '\\'"
                 arguments.append("%\(Self.escapeSQLiteLikePattern(trimmed))%".databaseValue)
             }
             let rows = try Row.fetchAll(
@@ -170,7 +223,7 @@ extension AppDatabase {
                 sql: """
                     SELECT id, name FROM office
                     \(whereClause)
-                    ORDER BY name COLLATE NOCASE, id
+                    ORDER BY \(Self.officeDisplayNameSQLFunction)(name) COLLATE NOCASE, id
                     LIMIT 100
                     """,
                 arguments: StatementArguments(arguments)
@@ -179,25 +232,31 @@ extension AppDatabase {
         }
     }
 
-    /// Trims and validates an office name for create/rename: non-blank and
-    /// unique case-insensitively (excluding the office being renamed).
+    /// Trims and validates an office name for create/rename. Both rules are
+    /// about what the name DISPLAYS, since that is all a list, a picker or a
+    /// search can tell offices apart by: it must show something (markup
+    /// around nothing is blank), and no other office may show the same text,
+    /// case-insensitively — "Consul" and a "Consul" that is a link are one
+    /// name. (Excluding the office being renamed, so adding a link to a name
+    /// is allowed.)
     private nonisolated static func validatedOfficeName(
         db: Database,
         name: String,
         excludingOfficeID: Int64?
     ) throws -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
+        let displayName = officeDisplayName(trimmed)
+        guard !displayName.isEmpty else {
             throw DatabaseError(message: "Office name cannot be blank.")
         }
-        var sql = "SELECT id FROM office WHERE name = ? COLLATE NOCASE"
-        var arguments: [DatabaseValue] = [trimmed.databaseValue]
+        var sql = "SELECT id FROM office WHERE \(officeDisplayNameSQLFunction)(name) = ? COLLATE NOCASE"
+        var arguments: [DatabaseValue] = [displayName.databaseValue]
         if let excludingOfficeID {
             sql += " AND id != ?"
             arguments.append(excludingOfficeID.databaseValue)
         }
         if try Int64.fetchOne(db, sql: sql, arguments: StatementArguments(arguments)) != nil {
-            throw DatabaseError(message: "An office named \u{201C}\(trimmed)\u{201D} already exists.")
+            throw DatabaseError(message: "An office named \u{201C}\(displayName)\u{201D} already exists.")
         }
         return trimmed
     }

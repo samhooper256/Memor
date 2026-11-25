@@ -408,7 +408,7 @@ extension AppDatabase {
                     kind: .office,
                     partnershipID: nil,
                     officeID: office.officeID,
-                    displayName: "Office: \(officeNamesByID[office.officeID] ?? "#\(office.officeID)")",
+                    displayName: Self.officeQueryName(officeName: officeNamesByID[office.officeID] ?? "#\(office.officeID)"),
                     enabled: row != nil,
                     interval: row?["interval"],
                     queryState: (row?["query_state"] as Int?).flatMap(QueryState.init(rawValue:)),

@@ -107,7 +107,7 @@ private func substituteInstanceIDToken(in html: String, instanceID: Int64?) -> S
 
 /// One run of a field's partially rendered display value: text plus the
 /// bold/italic state it sits in.
-struct FieldDisplayRun {
+nonisolated struct FieldDisplayRun {
     var text: String
     var bold: Bool
     var italic: Bool
@@ -119,7 +119,9 @@ struct FieldDisplayRun {
 /// counted, attributes allowed, case-insensitive) style their text and are
 /// dropped; every other tag is dropped but its inner text kept; self-closing
 /// tags vanish entirely; everything else — entities included — is literal.
-func fieldDisplayRuns(_ raw: String) -> [FieldDisplayRun] {
+/// Nonisolated (like the two string forms below): office names are matched
+/// by this rendering inside database reads — see `officeDisplayName`.
+nonisolated func fieldDisplayRuns(_ raw: String) -> [FieldDisplayRun] {
     // 1. Replace <br> (with optional surrounding whitespace) with "; "
     let text = raw.replacingOccurrences(
         of: #"\s*<br>\s*"#,
@@ -232,7 +234,7 @@ func formatFieldDisplayValue(_ raw: String) -> AttributedString {
 
 /// The same rendering as safe HTML for a web view: text escaped, bold and
 /// italic as `<b>`/`<i>` (the Graph tab's hover tooltips).
-func fieldDisplayHTML(_ raw: String) -> String {
+nonisolated func fieldDisplayHTML(_ raw: String) -> String {
     fieldDisplayRuns(raw).map { run in
         var html = run.text
             .replacingOccurrences(of: "&", with: "&amp;")
@@ -246,7 +248,7 @@ func fieldDisplayHTML(_ raw: String) -> String {
 
 /// The same rendering as plain text — what a row shows, styling dropped
 /// (the Graph tab's ⌘F find matches against this).
-func fieldDisplayPlainText(_ raw: String) -> String {
+nonisolated func fieldDisplayPlainText(_ raw: String) -> String {
     fieldDisplayRuns(raw).map(\.text).joined()
 }
 
