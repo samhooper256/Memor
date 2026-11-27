@@ -264,6 +264,7 @@ struct AppDatabase {
         }
 
         dbQueue = try DatabaseQueue(path: databasePath, configuration: configuration)
+        try Self.backUpBeforeSharedPointsMigration(dbQueue: dbQueue, databaseURL: databaseURL, fileManager: fileManager)
         try Self.createSchema(in: dbQueue, isNewDatabase: isNewDatabase)
         // Folder scopes must be started before file scopes, so stale per-file
         // bookmarks (which may live inside a granted folder) can be re-resolved
@@ -1848,7 +1849,7 @@ struct AppDatabase {
                         pp.id AS pointID,
                         COALESCE(pp.name, '') AS pointName,
                         COALESCE(pi.title, '') AS title
-                    FROM pointmap_point AS pp
+                    FROM \(Self.pointMapElementFrom) AS pp
                     JOIN pointmap_instance AS pi
                         ON pi.instance_id = pp.instance_id\(pointWhere)
                     ORDER BY pi.title COLLATE NOCASE, pp.name COLLATE NOCASE, pp.id
@@ -2052,10 +2053,10 @@ struct AppDatabase {
                         interval = 0
                     WHERE EXISTS (
                         SELECT 1
-                        FROM pointmap_point AS pp
+                        FROM \(Self.pointMapElementFrom) AS pp
                         JOIN pointmap_instance AS pi
                             ON pi.instance_id = pp.instance_id
-                        WHERE pp.id = pointmap_query.point_id
+                        WHERE pp.id = pointmap_query.attachment_id
                             AND \(pointMapWhere)
                     )
                     """,
@@ -2113,8 +2114,8 @@ struct AppDatabase {
                         SET query_state = 0,
                             last_answered_timestamp = NULL,
                             interval = 0
-                        WHERE point_id IN (
-                            SELECT id FROM pointmap_point WHERE id = ? AND instance_id = ?
+                        WHERE attachment_id IN (
+                            SELECT id FROM pointmap_attachment WHERE id = ? AND instance_id = ?
                         )
                         """,
                     arguments: [pair.queryTypeID, pair.instanceID]
@@ -2151,8 +2152,8 @@ struct AppDatabase {
                 try db.execute(
                     sql: """
                         DELETE FROM pointmap_query
-                        WHERE point_id IN (
-                            SELECT id FROM pointmap_point WHERE id = ? AND instance_id = ?
+                        WHERE attachment_id IN (
+                            SELECT id FROM pointmap_attachment WHERE id = ? AND instance_id = ?
                         )
                         """,
                     arguments: [pair.queryTypeID, pair.instanceID]
@@ -2192,8 +2193,8 @@ struct AppDatabase {
                         sql: """
                             UPDATE pointmap_query
                             SET query_state = 0, last_answered_timestamp = NULL, interval = 0
-                            WHERE is_reverse = ? AND point_id IN (
-                                SELECT id FROM pointmap_point WHERE id = ? AND instance_id = ?
+                            WHERE is_reverse = ? AND attachment_id IN (
+                                SELECT id FROM pointmap_attachment WHERE id = ? AND instance_id = ?
                             )
                             """,
                         arguments: [target.isReverse ? 1 : 0, target.queryTypeID, target.instanceID]
@@ -2240,8 +2241,8 @@ struct AppDatabase {
                     try db.execute(
                         sql: """
                             DELETE FROM pointmap_query
-                            WHERE is_reverse = ? AND point_id IN (
-                                SELECT id FROM pointmap_point WHERE id = ? AND instance_id = ?
+                            WHERE is_reverse = ? AND attachment_id IN (
+                                SELECT id FROM pointmap_attachment WHERE id = ? AND instance_id = ?
                             )
                             """,
                         arguments: [target.isReverse ? 1 : 0, target.queryTypeID, target.instanceID]
@@ -2756,7 +2757,7 @@ struct AppDatabase {
                 SELECT
                     pi.instance_id AS instanceID,
                     COALESCE(pi.title, '') AS title,
-                    (SELECT COUNT(*) FROM pointmap_point AS pp WHERE pp.instance_id = pi.instance_id) AS pointCount
+                    (SELECT COUNT(*) FROM pointmap_attachment AS pp WHERE pp.instance_id = pi.instance_id) AS pointCount
                 FROM pointmap_instance AS pi\(whereClause)
                 ORDER BY pi.title COLLATE NOCASE, pi.instance_id
                 """,
@@ -2940,10 +2941,10 @@ struct AppDatabase {
         let pointRows = try GRDB.Row.fetchAll(
             db,
             sql: """
-                SELECT id, name, hint, latitude, longitude
-                FROM pointmap_point
-                WHERE instance_id = ?
-                ORDER BY id
+                SELECT pp.id AS id, pp.name AS name, pp.hint AS hint, pp.latitude AS latitude, pp.longitude AS longitude
+                FROM \(Self.pointMapElementFrom) AS pp
+                WHERE pp.instance_id = ?
+                ORDER BY pp.id
                 """,
             arguments: [instanceID]
         )
@@ -3883,22 +3884,60 @@ struct AppDatabase {
             )
 
             for point in points {
-                try db.execute(
-                    sql: """
-                        INSERT INTO pointmap_point (instance_id, name, hint, latitude, longitude)
-                        VALUES (?, ?, ?, ?, ?)
-                        """,
-                    arguments: [instanceID, point.name, point.hint, point.latitude, point.longitude]
+                let attachmentID = try Self.insertNewPointAttachment(
+                    db: db, instanceID: instanceID,
+                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
                 )
-                let pointID = db.lastInsertedRowID
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: pointID, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: pointID, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
             }
 
             try Self.setBoundaries(db: db, instanceID: instanceID, boundaryIDs: boundaryIDs)
 
             return instanceID
         }
+    }
+
+    /// Creates a library point and attaches it to a PointMap instance. Returns
+    /// the ATTACHMENT id — the id a PointMap's point is known by everywhere
+    /// (`PointMapPoint.id`, links, query targets) — not the point's own.
+    private static func insertNewPointAttachment(
+        db: Database,
+        instanceID: Int64,
+        name: String,
+        hint: String,
+        latitude: Double,
+        longitude: Double
+    ) throws -> Int64 {
+        try db.execute(
+            sql: "INSERT INTO point (name, hint, latitude, longitude) VALUES (?, ?, ?, ?)",
+            arguments: [name, hint, latitude, longitude]
+        )
+        let pointID = db.lastInsertedRowID
+        try db.execute(
+            sql: "INSERT INTO pointmap_attachment (instance_id, point_id) VALUES (?, ?)",
+            arguments: [instanceID, pointID]
+        )
+        return db.lastInsertedRowID
+    }
+
+    /// Writes the shared properties of the point behind an attachment.
+    private static func updatePoint(
+        db: Database,
+        attachmentID: Int64,
+        name: String,
+        hint: String,
+        latitude: Double,
+        longitude: Double
+    ) throws {
+        try db.execute(
+            sql: """
+                UPDATE point
+                SET name = ?, hint = ?, latitude = ?, longitude = ?
+                WHERE id = (SELECT point_id FROM pointmap_attachment WHERE id = ?)
+                """,
+            arguments: [name, hint, latitude, longitude, attachmentID]
+        )
     }
 
     // Adds a single point (query) to an existing PointMap instance. Returns the
@@ -3922,17 +3961,13 @@ struct AppDatabase {
                 throw DatabaseError(message: "No PointMap instance with id \(instanceID).")
             }
 
-            try db.execute(
-                sql: """
-                    INSERT INTO pointmap_point (instance_id, name, hint, latitude, longitude)
-                    VALUES (?, ?, ?, ?, ?)
-                    """,
-                arguments: [instanceID, name, hint, latitude, longitude]
+            let attachmentID = try Self.insertNewPointAttachment(
+                db: db, instanceID: instanceID,
+                name: name, hint: hint, latitude: latitude, longitude: longitude
             )
-            let pointID = db.lastInsertedRowID
-            try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: pointID, isReverse: false, enabled: forwardEnabled)
-            try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: pointID, isReverse: true, enabled: reverseEnabled)
-            return pointID
+            try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: forwardEnabled)
+            try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: reverseEnabled)
+            return attachmentID
         }
     }
 
@@ -3968,15 +4003,16 @@ struct AppDatabase {
             let existingIDs = Set(existingPoints.map(\.id))
             let currentIDs = try Set(Int64.fetchAll(
                 db,
-                sql: "SELECT id FROM pointmap_point WHERE instance_id = ?",
+                sql: "SELECT id FROM pointmap_attachment WHERE instance_id = ?",
                 arguments: [instanceID]
             ))
 
-            // Delete removed points
+            // Detach removed points: the attachment and its queries go, the
+            // point itself stays in the library.
             let removedIDs = currentIDs.subtracting(existingIDs)
             for removedID in removedIDs {
                 try db.execute(
-                    sql: "DELETE FROM pointmap_point WHERE id = ?",
+                    sql: "DELETE FROM pointmap_attachment WHERE id = ?",
                     arguments: [removedID]
                 )
             }
@@ -3986,30 +4022,22 @@ struct AppDatabase {
             // row, disabling deletes it (discarding that direction's SRS progress);
             // a direction left enabled keeps its progress.
             for point in existingPoints {
-                try db.execute(
-                    sql: """
-                        UPDATE pointmap_point
-                        SET name = ?, hint = ?, latitude = ?, longitude = ?
-                        WHERE id = ?
-                        """,
-                    arguments: [point.name, point.hint, point.latitude, point.longitude, point.id]
+                try Self.updatePoint(
+                    db: db, attachmentID: point.id,
+                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
                 )
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: point.id, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: point.id, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: point.id, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: point.id, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
             }
 
             // Insert brand-new points
             for point in newPoints {
-                try db.execute(
-                    sql: """
-                        INSERT INTO pointmap_point (instance_id, name, hint, latitude, longitude)
-                        VALUES (?, ?, ?, ?, ?)
-                        """,
-                    arguments: [instanceID, point.name, point.hint, point.latitude, point.longitude]
+                let attachmentID = try Self.insertNewPointAttachment(
+                    db: db, instanceID: instanceID,
+                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
                 )
-                let pointID = db.lastInsertedRowID
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: pointID, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: pointID, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
             }
 
             try Self.setBoundaries(db: db, instanceID: instanceID, boundaryIDs: boundaryIDs)
@@ -4049,9 +4077,9 @@ struct AppDatabase {
                            COALESCE(qf.interval, 0) AS interval, COALESCE(qr.interval, 0) AS reverse_interval,
                            COALESCE(qf.priority, \(QUERY_PRIORITY_DEFAULT)) AS forward_priority,
                            COALESCE(qr.priority, \(QUERY_PRIORITY_DEFAULT)) AS reverse_priority
-                    FROM pointmap_point AS p
-                    LEFT JOIN pointmap_query AS qf ON qf.point_id = p.id AND qf.is_reverse = 0
-                    LEFT JOIN pointmap_query AS qr ON qr.point_id = p.id AND qr.is_reverse = 1
+                    FROM \(Self.pointMapElementFrom) AS p
+                    LEFT JOIN pointmap_query AS qf ON qf.attachment_id = p.id AND qf.is_reverse = 0
+                    LEFT JOIN pointmap_query AS qr ON qr.attachment_id = p.id AND qr.is_reverse = 1
                     WHERE p.instance_id = ?
                     ORDER BY p.id
                     """,
@@ -4113,9 +4141,9 @@ struct AppDatabase {
         }
     }
 
-    // Moves points to another PointMap instance. Existing points are re-parented
-    // in place — their pointmap_query rows follow via point_id, so per-query SRS
-    // state (interval, last_answered_timestamp, query_state) is preserved — with
+    // Moves points to another PointMap instance. Existing points' attachments are
+    // re-parented in place — their pointmap_query rows follow via attachment_id, so
+    // per-query SRS state (interval, last_answered_timestamp, query_state) is preserved — with
     // the caller's drafted name/hint/coordinates and enabled directions applied,
     // exactly what saving the source editor would have written. New (unsaved)
     // draft points are inserted directly into the target. One transaction;
@@ -4138,28 +4166,24 @@ struct AppDatabase {
 
             for point in existingPoints {
                 try db.execute(
-                    sql: """
-                        UPDATE pointmap_point
-                        SET instance_id = ?, name = ?, hint = ?, latitude = ?, longitude = ?
-                        WHERE id = ?
-                        """,
-                    arguments: [toInstanceID, point.name, point.hint, point.latitude, point.longitude, point.id]
+                    sql: "UPDATE pointmap_attachment SET instance_id = ? WHERE id = ?",
+                    arguments: [toInstanceID, point.id]
                 )
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: point.id, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: point.id, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
+                try Self.updatePoint(
+                    db: db, attachmentID: point.id,
+                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
+                )
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: point.id, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: point.id, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
             }
 
             for point in newPoints {
-                try db.execute(
-                    sql: """
-                        INSERT INTO pointmap_point (instance_id, name, hint, latitude, longitude)
-                        VALUES (?, ?, ?, ?, ?)
-                        """,
-                    arguments: [toInstanceID, point.name, point.hint, point.latitude, point.longitude]
+                let attachmentID = try Self.insertNewPointAttachment(
+                    db: db, instanceID: toInstanceID,
+                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
                 )
-                let pointID = db.lastInsertedRowID
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: pointID, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "point_id", parentID: pointID, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
             }
         }
     }
@@ -4210,7 +4234,7 @@ struct AppDatabase {
             try Self.applyStudyResponse(
                 db: db,
                 table: "pointmap_query",
-                whereSQL: "point_id = ? AND is_reverse = ?",
+                whereSQL: "attachment_id = ? AND is_reverse = ?",
                 whereArguments: [pointID, isReverse ? 1 : 0],
                 notFoundMessage: "PointMap query not found.",
                 rating: rating,
@@ -4232,7 +4256,7 @@ struct AppDatabase {
                 sql: """
                     UPDATE pointmap_query
                     SET query_state = ?, last_answered_timestamp = ?, interval = ?
-                    WHERE point_id = ? AND is_reverse = ?
+                    WHERE attachment_id = ? AND is_reverse = ?
                     """,
                 arguments: [
                     originalQueryState.rawValue,
@@ -4262,7 +4286,7 @@ struct AppDatabase {
                     SET query_state = 0,
                         last_answered_timestamp = NULL,
                         interval = 0
-                    WHERE is_reverse = ? AND point_id IN (\(placeholders))
+                    WHERE is_reverse = ? AND attachment_id IN (\(placeholders))
                     """,
                 arguments: StatementArguments(arguments)
             )
@@ -5354,20 +5378,35 @@ struct AppDatabase {
         let priority: Int
     }
 
-    // A derived table that expands each pointmap_point into up to two rows — one
-    // per enabled direction — exposing direction-neutral SRS columns (interval,
-    // last_answered_timestamp, query_state) plus is_reverse. Aliased `pp`, it is
-    // a drop-in replacement for `pointmap_point AS pp` so every existing
-    // `pp.interval` / `pp.name` predicate keeps working while forward and reverse
-    // are counted/scheduled as independent study units.
+    // A PointMap instance's points: each attachment with its point's shared
+    // properties. Aliased `pp`. `id` is the ATTACHMENT id — the id a PointMap's
+    // point is known by everywhere (links, StudyQuery ids, QueryTargets,
+    // `PointMapPoint.id`) — and `point_id` the library point it shows.
+    nonisolated static let pointMapElementFrom = """
+        (
+            SELECT a.id AS id, a.instance_id AS instance_id, a.point_id AS point_id,
+                   p.name AS name, p.hint AS hint,
+                   p.latitude AS latitude, p.longitude AS longitude
+            FROM pointmap_attachment AS a
+            JOIN point AS p ON p.id = a.point_id
+        )
+        """
+
+    // A derived table that expands each PointMap attachment into up to two rows
+    // — one per enabled direction — exposing direction-neutral SRS columns
+    // (interval, last_answered_timestamp, query_state) plus is_reverse. Aliased
+    // `pp`, with pointMapElementFrom's `id` / `instance_id` / `point_id` / `name`,
+    // so every `pp.interval` / `pp.name` predicate works while forward and
+    // reverse are counted/scheduled as independent study units.
     nonisolated static let pointMapDirectionalFrom = """
         (
-            SELECT p.id AS id, p.instance_id AS instance_id, p.name AS name,
+            SELECT a.id AS id, a.instance_id AS instance_id, a.point_id AS point_id, p.name AS name,
                    q.interval AS interval, q.last_answered_timestamp AS last_answered_timestamp,
                    q.query_state AS query_state, q.is_reverse AS is_reverse,
                    q.priority AS priority
             FROM pointmap_query AS q
-            JOIN pointmap_point AS p ON p.id = q.point_id
+            JOIN pointmap_attachment AS a ON a.id = q.attachment_id
+            JOIN point AS p ON p.id = a.point_id
         )
         """
 
@@ -5400,8 +5439,8 @@ struct AppDatabase {
         static let pointMap = MapSearchFamily(
             typeName: POINTMAP_TYPE_NAME,
             queryTable: "pointmap_query",
-            elementTable: "pointmap_point",
-            elementIDColumn: "point_id"
+            elementTable: "pointmap_attachment",
+            elementIDColumn: "attachment_id"
         )
         static let boundaryMap = MapSearchFamily(
             typeName: BOUNDARYMAP_TYPE_NAME,
@@ -5711,9 +5750,10 @@ struct AppDatabase {
             let allPointRows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT id, instance_id, name, hint, latitude, longitude
-                    FROM pointmap_point
-                    ORDER BY instance_id, id
+                    SELECT pp.id AS id, pp.instance_id AS instance_id, pp.name AS name, pp.hint AS hint,
+                           pp.latitude AS latitude, pp.longitude AS longitude
+                    FROM \(Self.pointMapElementFrom) AS pp
+                    ORDER BY pp.instance_id, pp.id
                     """
             )
             for row in allPointRows {

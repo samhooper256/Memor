@@ -204,51 +204,70 @@ extension AppDatabase {
                 ) STRICT
                 """)
 
+            // A point is an app-wide entity, as a boundary is (shared points,
+            // November 2026): its name, hint, coordinates, description and
+            // source live here once, however many PointMap instances show it.
+            // AUTOINCREMENT, unlike the other tables: a deleted id must never
+            // come back, because Add Instance drafts hold point ids in memory
+            // and a reused id would silently retarget them. Ids start at
+            // 1,000,001 (seedPointIDSequence), clear of the attachment ids, so
+            // a point id used where an attachment id belongs finds no row
+            // instead of the wrong one.
             try db.execute(sql: """
-                CREATE TABLE IF NOT EXISTS pointmap_point (
-                    id INTEGER PRIMARY KEY,
-                    instance_id INTEGER NOT NULL
-                        REFERENCES pointmap_instance(instance_id) ON DELETE CASCADE,
+                CREATE TABLE IF NOT EXISTS point (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
                     name TEXT NOT NULL DEFAULT '',
                     hint TEXT NOT NULL DEFAULT '',
                     latitude REAL NOT NULL,
                     longitude REAL NOT NULL,
-                    interval INTEGER NOT NULL DEFAULT 0,
-                    last_answered_timestamp INTEGER DEFAULT NULL,
-                    query_state INTEGER NOT NULL DEFAULT 0,
-                    forward_enabled INTEGER NOT NULL DEFAULT 1,
-                    reverse_enabled INTEGER NOT NULL DEFAULT 0,
-                    reverse_interval INTEGER NOT NULL DEFAULT 0,
-                    reverse_last_answered_timestamp INTEGER DEFAULT NULL,
-                    reverse_query_state INTEGER NOT NULL DEFAULT 0
+                    description TEXT NOT NULL DEFAULT '',
+                    source TEXT NOT NULL DEFAULT ''
                 ) STRICT
                 """)
 
+            // PointMap mirrors BoundaryMap: a pointmap_attachment is one
+            // point's membership of one PointMap instance and the linkable
+            // identity entity — its id is what `id:<instance>:<id>` links,
+            // StudyQuery ids and QueryTargets carry — and pointmap_query holds
+            // its 0, 1 or 2 first-class directional queries (a row's existence
+            // == that direction being enabled). Deleting an instance removes
+            // its attachments and their queries, never the points; deleting a
+            // point removes it from every instance. AUTOINCREMENT so a stored
+            // link can never come to mean a later attachment.
             try db.execute(sql: """
-                CREATE INDEX IF NOT EXISTS idx_pointmap_point_instance
-                    ON pointmap_point(instance_id)
+                CREATE TABLE IF NOT EXISTS pointmap_attachment (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    instance_id INTEGER NOT NULL
+                        REFERENCES pointmap_instance(instance_id) ON DELETE CASCADE,
+                    point_id INTEGER NOT NULL
+                        REFERENCES point(id) ON DELETE CASCADE,
+                    UNIQUE(instance_id, point_id)
+                ) STRICT
                 """)
 
-            // Each point has 0, 1, or 2 first-class queries (one per direction).
-            // A row's existence == that direction being enabled. The inline SRS
-            // columns on pointmap_point are dormant legacy columns.
+            // A no-op on a database that still has the pre-shared-points
+            // pointmap_query (keyed by point_id); the migration below rebuilds
+            // that one.
             try db.execute(sql: """
                 CREATE TABLE IF NOT EXISTS pointmap_query (
-                    id INTEGER PRIMARY KEY,
-                    point_id INTEGER NOT NULL
-                        REFERENCES pointmap_point(id) ON DELETE CASCADE,
-                    is_reverse INTEGER NOT NULL,
-                    interval INTEGER NOT NULL DEFAULT 0,
-                    last_answered_timestamp INTEGER DEFAULT NULL,
-                    query_state INTEGER NOT NULL DEFAULT 0,
-                    priority INTEGER NOT NULL DEFAULT 1 CHECK (priority BETWEEN 1 AND 10),
-                    UNIQUE(point_id, is_reverse)
+                \(pointMapQueryTableBody)
                 ) STRICT
                 """)
 
+            try migrateLegacyPointMapPoints(db: db)
+            try seedPointIDSequence(db: db)
+
+            // After the migration: on the legacy shape there is no
+            // attachment_id column to index yet. (instance_id lookups on
+            // pointmap_attachment are served by its UNIQUE.)
             try db.execute(sql: """
-                CREATE INDEX IF NOT EXISTS idx_pointmap_query_point
-                    ON pointmap_query(point_id)
+                CREATE INDEX IF NOT EXISTS idx_pointmap_attachment_point
+                    ON pointmap_attachment(point_id)
+                """)
+
+            try db.execute(sql: """
+                CREATE INDEX IF NOT EXISTS idx_pointmap_query_attachment
+                    ON pointmap_query(attachment_id)
                 """)
 
             try db.execute(sql: """
@@ -943,6 +962,235 @@ extension AppDatabase {
             // Display-only data: never worth blocking the launch over.
             print("Failed to count boundary points: \(error)")
         }
+    }
+
+    // MARK: - Shared points (November 2026)
+
+    /// The columns of `pointmap_query`, shared by createSchema's CREATE and
+    /// the migration's rebuild so the two can't drift apart.
+    private static let pointMapQueryTableBody = """
+            id INTEGER PRIMARY KEY,
+            attachment_id INTEGER NOT NULL
+                REFERENCES pointmap_attachment(id) ON DELETE CASCADE,
+            is_reverse INTEGER NOT NULL,
+            interval INTEGER NOT NULL DEFAULT 0,
+            last_answered_timestamp INTEGER DEFAULT NULL,
+            query_state INTEGER NOT NULL DEFAULT 0,
+            priority INTEGER NOT NULL DEFAULT 1 CHECK (priority BETWEEN 1 AND 10),
+            UNIQUE(attachment_id, is_reverse)
+        """
+
+    /// Library point ids start above this on every database, and a migrated
+    /// point's id is its old `pointmap_point` id plus this — which keeps point
+    /// ids and attachment ids in ranges that never overlap.
+    static let pointIDBase: Int64 = 1_000_000
+
+    /// The copy `backUpBeforeSharedPointsMigration` writes beside the database.
+    static let sharedPointsBackupFileName = "Memor-backup-pre-shared-points.sqlite"
+
+    /// Writes a full copy of a database that is about to go through
+    /// `migrateLegacyPointMapPoints`, beside it, before createSchema opens its
+    /// transaction (VACUUM INTO can't run inside one). A database already in
+    /// the new shape, or a new one, is left alone. Throwing here stops the
+    /// launch with nothing migrated — never migrate without the copy. The copy
+    /// is written under a temporary name first, so a failed attempt can't
+    /// leave a truncated file under the real one, and a copy from an earlier
+    /// attempt is replaced: the database as it is now is the one to protect.
+    static func backUpBeforeSharedPointsMigration(
+        dbQueue: DatabaseQueue,
+        databaseURL: URL,
+        fileManager: FileManager
+    ) throws {
+        let hasLegacyPoints = try dbQueue.read { db in
+            try Bool.fetchOne(
+                db,
+                sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pointmap_point')"
+            ) ?? false
+        }
+        guard hasLegacyPoints else { return }
+
+        let directoryURL = databaseURL.deletingLastPathComponent()
+        let backupURL = directoryURL.appendingPathComponent(sharedPointsBackupFileName, isDirectory: false)
+        let partialURL = directoryURL.appendingPathComponent(sharedPointsBackupFileName + ".partial", isDirectory: false)
+        if fileManager.fileExists(atPath: partialURL.path(percentEncoded: false)) {
+            try fileManager.removeItem(at: partialURL)
+        }
+        try dbQueue.vacuum(into: partialURL.path(percentEncoded: false))
+        if fileManager.fileExists(atPath: backupURL.path(percentEncoded: false)) {
+            try fileManager.removeItem(at: backupURL)
+        }
+        try fileManager.moveItem(at: partialURL, to: backupURL)
+    }
+
+    /// Until November 2026 a point was a row of `pointmap_point`, owned by one
+    /// PointMap instance, with `pointmap_query.point_id` hanging off it. This
+    /// moves such a database to shared points, once, inside createSchema's
+    /// transaction: every old point becomes a `point` (id + pointIDBase) plus
+    /// a `pointmap_attachment` that KEEPS the old id — the id stored
+    /// hyperlinks, study and search already use for "this point in this
+    /// PointMap" — and every query row is copied with its own id and all its
+    /// study progress onto that attachment.
+    ///
+    /// How it avoids losing a query:
+    /// - The rows are copied by SQLite, column by named column, never through
+    ///   Swift values (a never-answered query's NULL timestamp stays NULL, and
+    ///   an old database's column order differs from the CREATE above).
+    /// - The old query table is renamed aside and compared with its copy, row
+    ///   for row and in both directions, while both exist; so are the points.
+    ///   Any difference throws, which rolls the whole launch transaction back
+    ///   and leaves the database exactly as it was.
+    /// - Plain INSERTs, so a conflict fails instead of dropping a row.
+    /// - With foreign keys on, DROP TABLE deletes the table's rows first and
+    ///   that fires ON DELETE CASCADE. By the time `pointmap_point` is dropped
+    ///   the only table still referring to it is the renamed copy, dropped
+    ///   just before it.
+    ///
+    /// Rows no screen could show — a point whose instance is gone, a query
+    /// whose point is gone; foreign keys make both impossible unless the file
+    /// was edited by hand — are left behind rather than failing every launch.
+    static func migrateLegacyPointMapPoints(db: Database) throws {
+        func tableExists(_ name: String) throws -> Bool {
+            try Bool.fetchOne(
+                db,
+                sql: "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)",
+                arguments: [name]
+            ) ?? false
+        }
+        func count(_ sql: String) throws -> Int {
+            try Int.fetchOne(db, sql: sql) ?? 0
+        }
+        func columns(of table: String) throws -> [String] {
+            try Row.fetchAll(db, sql: "PRAGMA table_info(\(table))").map { $0["name"] as String }
+        }
+        func failure(_ reason: String) -> DatabaseError {
+            DatabaseError(message: """
+                The shared-points migration stopped and changed nothing: \(reason). \
+                A copy of the database from just before it is in \(sharedPointsBackupFileName), \
+                beside the database.
+                """)
+        }
+
+        guard try tableExists("pointmap_point") else { return }
+
+        guard try columns(of: "pointmap_query").contains("point_id") else {
+            throw failure("pointmap_point exists but pointmap_query is already keyed by attachment")
+        }
+        guard try count("SELECT COUNT(*) FROM point") == 0,
+              try count("SELECT COUNT(*) FROM pointmap_attachment") == 0
+        else {
+            throw failure("pointmap_point exists beside points that are already shared")
+        }
+        // Both columns are newer than the table; an old enough database lacks them.
+        try addPriorityColumnIfMissing(db: db, table: "pointmap_query", column: "priority")
+        let hintSQL = try columns(of: "pointmap_point").contains("hint") ? "p.hint" : "''"
+
+        // The old rows a screen could show: points of an instance that exists,
+        // and queries of those points.
+        let liveLegacyPoints = """
+            pointmap_point AS p
+            JOIN pointmap_instance AS i ON i.instance_id = p.instance_id
+            """
+        let liveLegacyQueries = """
+            pointmap_query_legacy AS q
+            JOIN pointmap_point AS p ON p.id = q.point_id
+            JOIN pointmap_instance AS i ON i.instance_id = p.instance_id
+            """
+
+        try db.execute(sql: """
+            INSERT INTO point (id, name, hint, latitude, longitude)
+            SELECT p.id + \(pointIDBase), p.name, \(hintSQL), p.latitude, p.longitude
+            FROM \(liveLegacyPoints)
+            """)
+        try db.execute(sql: """
+            INSERT INTO pointmap_attachment (id, instance_id, point_id)
+            SELECT p.id, p.instance_id, p.id + \(pointIDBase)
+            FROM \(liveLegacyPoints)
+            """)
+
+        try db.execute(sql: "ALTER TABLE pointmap_query RENAME TO pointmap_query_legacy")
+        try db.execute(sql: """
+            CREATE TABLE pointmap_query (
+            \(pointMapQueryTableBody)
+            ) STRICT
+            """)
+        try db.execute(sql: """
+            INSERT INTO pointmap_query (id, attachment_id, is_reverse, interval, last_answered_timestamp, query_state, priority)
+            SELECT q.id, q.point_id, q.is_reverse, q.interval, q.last_answered_timestamp, q.query_state, q.priority
+            FROM \(liveLegacyQueries)
+            """)
+
+        let oldQueryColumns = "q.id, q.point_id, q.is_reverse, q.interval, q.last_answered_timestamp, q.query_state, q.priority"
+        let newQueryColumns = "id, attachment_id, is_reverse, interval, last_answered_timestamp, query_state, priority"
+        let oldPointColumns = "p.id, p.instance_id, p.name, \(hintSQL), p.latitude, p.longitude"
+        let newPoints = """
+            SELECT a.id, a.instance_id, pt.name, pt.hint, pt.latitude, pt.longitude
+            FROM pointmap_attachment AS a JOIN point AS pt ON pt.id = a.point_id
+            """
+        // EXCEPT compares NULLs as equal, which is what a row-for-row check needs.
+        let differences: [(what: String, sql: String)] = [
+            ("a query is missing from the copy", """
+                SELECT COUNT(*) FROM (
+                    SELECT \(oldQueryColumns) FROM \(liveLegacyQueries)
+                    EXCEPT SELECT \(newQueryColumns) FROM pointmap_query
+                )
+                """),
+            ("the copy has a query the original lacks", """
+                SELECT COUNT(*) FROM (
+                    SELECT \(newQueryColumns) FROM pointmap_query
+                    EXCEPT SELECT \(oldQueryColumns) FROM \(liveLegacyQueries)
+                )
+                """),
+            ("a point is missing from the copy", """
+                SELECT COUNT(*) FROM (
+                    SELECT \(oldPointColumns) FROM \(liveLegacyPoints)
+                    EXCEPT \(newPoints)
+                )
+                """),
+            ("the copy has a point the original lacks", """
+                SELECT COUNT(*) FROM (
+                    \(newPoints)
+                    EXCEPT SELECT \(oldPointColumns) FROM \(liveLegacyPoints)
+                )
+                """),
+        ]
+        for difference in differences {
+            guard try count(difference.sql) == 0 else {
+                throw failure(difference.what)
+            }
+        }
+        let pointCount = try count("SELECT COUNT(*) FROM \(liveLegacyPoints)")
+        let queryCount = try count("SELECT COUNT(*) FROM \(liveLegacyQueries)")
+        guard try count("SELECT COUNT(*) FROM point") == pointCount,
+              try count("SELECT COUNT(*) FROM pointmap_attachment") == pointCount,
+              try count("SELECT COUNT(*) FROM pointmap_query") == queryCount
+        else {
+            throw failure("the copied row counts differ from the originals")
+        }
+
+        // Child first: dropping pointmap_point deletes its rows, and that
+        // cascades into whatever still references it.
+        try db.execute(sql: "DROP TABLE pointmap_query_legacy")
+        try db.execute(sql: "DROP TABLE pointmap_point")
+
+        guard try count("SELECT COUNT(*) FROM pointmap_query") == queryCount,
+              try count("SELECT COUNT(*) FROM pointmap_attachment") == pointCount,
+              try count("SELECT COUNT(*) FROM pragma_foreign_key_check('pointmap_query')") == 0,
+              try count("SELECT COUNT(*) FROM pragma_foreign_key_check('pointmap_attachment')") == 0
+        else {
+            throw failure("rows were lost when the old tables were dropped")
+        }
+    }
+
+    /// Starts `point`'s AUTOINCREMENT sequence at pointIDBase on a database
+    /// that has never held a point (a migrated database's sequence is already
+    /// past it). `sqlite_sequence` exists once any AUTOINCREMENT table does,
+    /// and SQLite documents it as writable with ordinary statements.
+    private static func seedPointIDSequence(db: Database) throws {
+        try db.execute(sql: """
+            INSERT INTO sqlite_sequence (name, seq)
+            SELECT 'point', \(pointIDBase)
+            WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'point')
+            """)
     }
 
     /// Adds a 0/1 flag column (default 0) to `table` unless it already exists.

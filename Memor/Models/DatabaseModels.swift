@@ -346,7 +346,7 @@ struct MapElementSearchResult: Identifiable, Hashable {
 
 enum QueryTargetKind: Hashable {
     case standard   // `query` table, by (instance_id, query_type_id)
-    case point      // `pointmap_query`, by (point_id, is_reverse)
+    case point      // `pointmap_query`, by (attachment_id, is_reverse)
     case boundary   // `boundarymap_query`, by (attachment_id, is_reverse)
     case person     // `person_query`, by (instance_id, personKind, personPartnershipID, personOfficeID)
 }

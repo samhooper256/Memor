@@ -192,7 +192,7 @@ extension AppDatabase {
                 case .point:
                     priority = try Int.fetchOne(
                         db,
-                        sql: "SELECT priority FROM pointmap_query WHERE point_id = ? AND is_reverse = ?",
+                        sql: "SELECT priority FROM pointmap_query WHERE attachment_id = ? AND is_reverse = ?",
                         arguments: [target.queryTypeID, target.isReverse ? 1 : 0]
                     )
                 case .boundary:
@@ -261,8 +261,8 @@ extension AppDatabase {
                     try db.execute(
                         sql: """
                             UPDATE pointmap_query SET priority = ?
-                            WHERE is_reverse = ? AND point_id IN (
-                                SELECT id FROM pointmap_point WHERE id = ? AND instance_id = ?
+                            WHERE is_reverse = ? AND attachment_id IN (
+                                SELECT id FROM pointmap_attachment WHERE id = ? AND instance_id = ?
                             )
                             """,
                         arguments: [priority, target.isReverse ? 1 : 0, target.queryTypeID, target.instanceID]

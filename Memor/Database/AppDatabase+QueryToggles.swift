@@ -30,7 +30,7 @@ extension AppDatabase {
                 let pointID = query.queryTypeID
                 let enabledDirections = Set(try Bool.fetchAll(
                     db,
-                    sql: "SELECT is_reverse FROM pointmap_query WHERE point_id = ?",
+                    sql: "SELECT is_reverse FROM pointmap_query WHERE attachment_id = ?",
                     arguments: [pointID]
                 ))
                 return [false, true].map { isReverse in
@@ -128,8 +128,8 @@ extension AppDatabase {
             case .point:
                 try db.execute(
                     sql: """
-                        INSERT OR IGNORE INTO pointmap_query (point_id, is_reverse)
-                        SELECT id, ? FROM pointmap_point WHERE id = ? AND instance_id = ?
+                        INSERT OR IGNORE INTO pointmap_query (attachment_id, is_reverse)
+                        SELECT id, ? FROM pointmap_attachment WHERE id = ? AND instance_id = ?
                         """,
                     arguments: [target.isReverse ? 1 : 0, target.queryTypeID, target.instanceID]
                 )
