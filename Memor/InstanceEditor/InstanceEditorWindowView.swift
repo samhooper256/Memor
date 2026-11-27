@@ -853,6 +853,14 @@ struct InstanceEditorWindowView: View {
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
             }
+
+            // Every point, in or out of this PointMap — where a point is
+            // deleted outright.
+            Button("Manage Points\u{2026}") {
+                openWindow(id: "manage-points")
+            }
+            .buttonStyle(.link)
+            .font(.subheadline)
         }
     }
 
@@ -1425,8 +1433,8 @@ struct InstanceEditorWindowView: View {
 
     private var pointMapRemovalMessage: String {
         pendingPointMapDeletion.count == 1
-            ? "Its queries in this PointMap are deleted, with their study progress, when you save. The point itself is kept."
-            : "Their queries in this PointMap are deleted, with their study progress, when you save. The points themselves are kept."
+            ? "Its queries in this PointMap are deleted, with their study progress, when you save. The point itself stays in Manage Points."
+            : "Their queries in this PointMap are deleted, with their study progress, when you save. The points themselves stay in Manage Points."
     }
 
     // A two-way binding from a row's control (a direction's checkbox or

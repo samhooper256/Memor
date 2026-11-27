@@ -39,6 +39,7 @@ struct MemorApp: App {
     @StateObject private var changeTypeWindowState = ChangeTypeWindowState()
     @StateObject private var stacksPageState = StacksPageState()
     @StateObject private var manageBoundariesWindowState = ManageBoundariesWindowState()
+    @StateObject private var managePointsWindowState = ManagePointsWindowState()
     @StateObject private var manageOfficesWindowState = ManageOfficesWindowState()
     @StateObject private var stackStatsWindowState = StackStatsWindowState()
     @StateObject private var quickStudyState = QuickStudyState()
@@ -220,6 +221,12 @@ struct MemorApp: App {
                 .environmentObject(shortcutSettings)
         }
 
+        Window("Manage Points", id: "manage-points") {
+            ManagePointsWindowView(appDatabase: appDatabase)
+                .environmentObject(managePointsWindowState)
+                .environmentObject(shortcutSettings)
+        }
+
         Window("Manage Offices", id: "manage-offices") {
             ManageOfficesWindowView(appDatabase: appDatabase)
                 .environmentObject(manageOfficesWindowState)
@@ -283,6 +290,11 @@ struct MemorApp: App {
                 .disabled(studyModeState.currentTypeID == nil)
 
                 Divider()
+
+                Button("Manage Points…") {
+                    managePointsWindowState.requestOpen()
+                    openWindow(id: "manage-points")
+                }
 
                 Button("Manage Boundaries…") {
                     manageBoundariesWindowState.requestOpen()

@@ -763,8 +763,12 @@ private struct AddPointPopupView: View {
             }
 
             if !state.request.alsoInPointMaps.isEmpty {
-                // The fields above belong to the point, not to this PointMap.
-                Text("Also in \(state.request.alsoInPointMaps.joined(separator: ", ")). Changes to the point apply there too.")
+                // The fields above belong to the point, not to one PointMap.
+                // ("Also" only when the form is opened from a PointMap.)
+                let pointMaps = state.request.alsoInPointMaps.joined(separator: ", ")
+                Text(state.showsQuerySettings
+                    ? "Also in \(pointMaps). Changes to the point apply there too."
+                    : "In \(pointMaps). Changes to the point apply there.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
