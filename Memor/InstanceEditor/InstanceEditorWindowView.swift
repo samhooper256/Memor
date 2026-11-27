@@ -1090,24 +1090,28 @@ struct InstanceEditorWindowView: View {
         let window = NSApp.keyWindow
         pointMapPointController.present(
             from: window,
-            initialLatitude: initialLatitude,
-            initialLongitude: initialLongitude,
-            initialForwardEnabled: true,
-            initialReverseEnabled: false,
-            isEdit: false
-        ) { name, lat, lng, forward, reverse, hint, forwardPriority, reversePriority in
+            request: PointFormRequest(
+                title: "Add Point",
+                submitTitle: "Submit",
+                latitude: initialLatitude,
+                longitude: initialLongitude,
+                querySettings: PointQuerySettings()
+            )
+        ) { result in
+            let settings = result.querySettings ?? PointQuerySettings()
             let entry = PointMapPointDraftEntry(
                 localID: UUID(),
-                name: name,
-                latitude: lat,
-                longitude: lng,
-                forwardEnabled: forward,
-                reverseEnabled: reverse,
-                hint: hint,
-                forwardPriority: forwardPriority,
-                reversePriority: reversePriority
+                name: result.properties.name,
+                latitude: result.properties.latitude,
+                longitude: result.properties.longitude,
+                forwardEnabled: settings.forwardEnabled,
+                reverseEnabled: settings.reverseEnabled,
+                hint: result.properties.hint,
+                forwardPriority: settings.forwardPriority,
+                reversePriority: settings.reversePriority
             )
             draft.pointMapNewPoints.append(entry)
+            return nil
         }
     }
 
@@ -1166,74 +1170,88 @@ struct InstanceEditorWindowView: View {
             guard let point = draft.pointMapExistingPoints.first(where: { $0.id == id }) else { return }
             pointMapPointController.present(
                 from: window,
-                initialName: point.name,
-                initialHint: point.hint,
-                initialLatitude: String(point.latitude),
-                initialLongitude: String(point.longitude),
-                initialForwardEnabled: point.forwardEnabled,
-                initialReverseEnabled: point.reverseEnabled,
-                forwardInterval: point.forwardInterval,
-                reverseInterval: point.reverseInterval,
-                initialForwardPriority: point.forwardPriority,
-                initialReversePriority: point.reversePriority,
-                isEdit: true,
-                onResetForward: {
-                    try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: id, isReverse: false)
-                    if let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) {
-                        draft.pointMapExistingPoints[idx].forwardInterval = 0
+                request: PointFormRequest(
+                    title: "Edit Point",
+                    submitTitle: "Save",
+                    name: point.name,
+                    hint: point.hint,
+                    latitude: String(point.latitude),
+                    longitude: String(point.longitude),
+                    querySettings: PointQuerySettings(
+                        forwardEnabled: point.forwardEnabled,
+                        reverseEnabled: point.reverseEnabled,
+                        forwardPriority: point.forwardPriority,
+                        reversePriority: point.reversePriority
+                    ),
+                    forwardInterval: point.forwardInterval,
+                    reverseInterval: point.reverseInterval,
+                    onResetForward: {
+                        try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: id, isReverse: false)
+                        if let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) {
+                            draft.pointMapExistingPoints[idx].forwardInterval = 0
+                        }
+                    },
+                    onResetReverse: {
+                        try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: id, isReverse: true)
+                        if let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) {
+                            draft.pointMapExistingPoints[idx].reverseInterval = 0
+                        }
                     }
-                },
-                onResetReverse: {
-                    try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: id, isReverse: true)
-                    if let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) {
-                        draft.pointMapExistingPoints[idx].reverseInterval = 0
-                    }
-                }
-            ) { name, lat, lng, forward, reverse, hint, forwardPriority, reversePriority in
-                guard let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) else { return }
+                )
+            ) { result in
+                guard let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) else { return nil }
                 let existing = draft.pointMapExistingPoints[idx]
+                let settings = result.querySettings ?? PointQuerySettings()
                 draft.pointMapExistingPoints[idx] = PointMapPoint(
                     id: existing.id,
                     instanceID: existing.instanceID,
                     pointID: existing.pointID,
-                    name: name,
-                    latitude: lat,
-                    longitude: lng,
-                    forwardEnabled: forward,
-                    reverseEnabled: reverse,
+                    name: result.properties.name,
+                    latitude: result.properties.latitude,
+                    longitude: result.properties.longitude,
+                    forwardEnabled: settings.forwardEnabled,
+                    reverseEnabled: settings.reverseEnabled,
                     forwardInterval: existing.forwardInterval,
                     reverseInterval: existing.reverseInterval,
-                    forwardPriority: forwardPriority,
-                    reversePriority: reversePriority,
-                    hint: hint
+                    forwardPriority: settings.forwardPriority,
+                    reversePriority: settings.reversePriority,
+                    hint: result.properties.hint
                 )
+                return nil
             }
         case .new(let localID):
             guard let entry = draft.pointMapNewPoints.first(where: { $0.localID == localID }) else { return }
             pointMapPointController.present(
                 from: window,
-                initialName: entry.name,
-                initialHint: entry.hint,
-                initialLatitude: String(entry.latitude),
-                initialLongitude: String(entry.longitude),
-                initialForwardEnabled: entry.forwardEnabled,
-                initialReverseEnabled: entry.reverseEnabled,
-                initialForwardPriority: entry.forwardPriority,
-                initialReversePriority: entry.reversePriority,
-                isEdit: true
-            ) { name, lat, lng, forward, reverse, hint, forwardPriority, reversePriority in
-                guard let idx = draft.pointMapNewPoints.firstIndex(where: { $0.localID == localID }) else { return }
+                request: PointFormRequest(
+                    title: "Edit Point",
+                    submitTitle: "Save",
+                    name: entry.name,
+                    hint: entry.hint,
+                    latitude: String(entry.latitude),
+                    longitude: String(entry.longitude),
+                    querySettings: PointQuerySettings(
+                        forwardEnabled: entry.forwardEnabled,
+                        reverseEnabled: entry.reverseEnabled,
+                        forwardPriority: entry.forwardPriority,
+                        reversePriority: entry.reversePriority
+                    )
+                )
+            ) { result in
+                guard let idx = draft.pointMapNewPoints.firstIndex(where: { $0.localID == localID }) else { return nil }
+                let settings = result.querySettings ?? PointQuerySettings()
                 draft.pointMapNewPoints[idx] = PointMapPointDraftEntry(
                     localID: localID,
-                    name: name,
-                    latitude: lat,
-                    longitude: lng,
-                    forwardEnabled: forward,
-                    reverseEnabled: reverse,
-                    hint: hint,
-                    forwardPriority: forwardPriority,
-                    reversePriority: reversePriority
+                    name: result.properties.name,
+                    latitude: result.properties.latitude,
+                    longitude: result.properties.longitude,
+                    forwardEnabled: settings.forwardEnabled,
+                    reverseEnabled: settings.reverseEnabled,
+                    hint: result.properties.hint,
+                    forwardPriority: settings.forwardPriority,
+                    reversePriority: settings.reversePriority
                 )
+                return nil
             }
         }
     }

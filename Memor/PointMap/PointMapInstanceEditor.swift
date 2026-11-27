@@ -25,6 +25,45 @@ struct PointMapPointDraftEntry: Identifiable, Hashable {
     var id: UUID { localID }
 }
 
+/// One PointMap's query settings for a point: which directions are enabled
+/// and their priorities. Per (PointMap, point) — never shared.
+struct PointQuerySettings: Hashable {
+    var forwardEnabled = true
+    var reverseEnabled = false
+    var forwardPriority = QUERY_PRIORITY_DEFAULT
+    var reversePriority = QUERY_PRIORITY_DEFAULT
+}
+
+/// What the point form opens with.
+struct PointFormRequest {
+    var title: String
+    /// The submit button's verb ("Submit", "Save"); the form adds "(⌘↩)".
+    var submitTitle: String
+    var name = ""
+    var hint = ""
+    /// Text, not numbers: a new point starts with both blank.
+    var latitude = ""
+    var longitude = ""
+    var description = ""
+    var source = ""
+    /// This PointMap's settings for the point. nil = the form is for the
+    /// point alone and shows no query section.
+    var querySettings: PointQuerySettings?
+    /// The saved queries' intervals, each shown with a Reset Due Date button;
+    /// nil while the PointMap hasn't saved the point.
+    var forwardInterval: Int64?
+    var reverseInterval: Int64?
+    var onResetForward: (() -> Void)?
+    var onResetReverse: (() -> Void)?
+}
+
+/// What the point form hands back: the validated point, and the query
+/// settings when the request carried any.
+struct PointFormResult {
+    var properties: PointProperties
+    var querySettings: PointQuerySettings?
+}
+
 enum PointMapSortMode: Hashable, CaseIterable {
     case creation
     case alphabetical
@@ -57,44 +96,26 @@ final class AddPointPopupController: ObservableObject {
     /// Whether the "Add Point" popup panel is currently on screen.
     var isPresented: Bool { panel != nil }
 
+    /// Shows the point form. `onSubmit` gets the validated result and returns
+    /// nil once it has dealt with it — the form then closes — or the reason it
+    /// couldn't, which the form shows in red and stays open for.
     func present(
         from window: NSWindow?,
-        initialName: String = "",
-        initialHint: String = "",
-        initialLatitude: String = "",
-        initialLongitude: String = "",
-        initialForwardEnabled: Bool = true,
-        initialReverseEnabled: Bool = false,
-        forwardInterval: Int64? = nil,
-        reverseInterval: Int64? = nil,
-        initialForwardPriority: Int = QUERY_PRIORITY_DEFAULT,
-        initialReversePriority: Int = QUERY_PRIORITY_DEFAULT,
-        isEdit: Bool = false,
-        onResetForward: (() -> Void)? = nil,
-        onResetReverse: (() -> Void)? = nil,
-        onSubmit: @escaping (String, Double, Double, Bool, Bool, String, Int, Int) -> Void
+        request: PointFormRequest,
+        onSubmit: @escaping (PointFormResult) -> String?
     ) {
         guard let window else { return }
         close()
 
         let popupState = AddPointPopupState(
-            initialName: initialName,
-            initialHint: initialHint,
-            initialLatitude: initialLatitude,
-            initialLongitude: initialLongitude,
-            initialForwardEnabled: initialForwardEnabled,
-            initialReverseEnabled: initialReverseEnabled,
-            forwardInterval: forwardInterval,
-            reverseInterval: reverseInterval,
-            initialForwardPriority: initialForwardPriority,
-            initialReversePriority: initialReversePriority,
-            isEdit: isEdit,
-            onSubmit: { [weak self] name, lat, lng, forward, reverse, hint, forwardPriority, reversePriority in
-                onSubmit(name, lat, lng, forward, reverse, hint, forwardPriority, reversePriority)
-                self?.close()
+            request: request,
+            onSubmit: { [weak self] result in
+                let failure = onSubmit(result)
+                if failure == nil {
+                    self?.close()
+                }
+                return failure
             },
-            onResetForward: onResetForward,
-            onResetReverse: onResetReverse,
             onClose: { [weak self] state in
                 // Only the current popup may close the controller's panel: a
                 // replaced popup's deferred resign-key callback must not take
@@ -145,84 +166,99 @@ final class AddPointPopupState: NSObject, ObservableObject, NSWindowDelegate {
     @Published var longitude: String
     @Published var forwardEnabled: Bool
     @Published var reverseEnabled: Bool
-    // nil means "no stored interval" (a brand-new, unsaved point) — the interval
-    // and reset button are hidden in that case.
+    // nil means "no stored interval" (a point this PointMap hasn't saved yet)
+    // — the interval and reset button are hidden in that case.
     @Published var forwardInterval: Int64?
     @Published var reverseInterval: Int64?
     @Published var forwardPriority: Int
     @Published var reversePriority: Int
     @Published var errorMessage: String?
 
-    let isEdit: Bool
-    let onSubmit: (String, Double, Double, Bool, Bool, String, Int, Int) -> Void
-    let onResetForward: (() -> Void)?
-    let onResetReverse: (() -> Void)?
+    let request: PointFormRequest
+    let onSubmit: (PointFormResult) -> String?
     /// Passed the state itself so the controller can ignore a stale popup.
     let onClose: (AddPointPopupState) -> Void
 
     weak var panel: NSPanel?
 
+    /// Whether the form edits this PointMap's query settings for the point
+    /// (Forward / Reverse, priorities, due dates) as well as the point.
+    var showsQuerySettings: Bool { request.querySettings != nil }
+
     init(
-        initialName: String,
-        initialHint: String,
-        initialLatitude: String,
-        initialLongitude: String,
-        initialForwardEnabled: Bool,
-        initialReverseEnabled: Bool,
-        forwardInterval: Int64?,
-        reverseInterval: Int64?,
-        initialForwardPriority: Int,
-        initialReversePriority: Int,
-        isEdit: Bool,
-        onSubmit: @escaping (String, Double, Double, Bool, Bool, String, Int, Int) -> Void,
-        onResetForward: (() -> Void)?,
-        onResetReverse: (() -> Void)?,
+        request: PointFormRequest,
+        onSubmit: @escaping (PointFormResult) -> String?,
         onClose: @escaping (AddPointPopupState) -> Void
     ) {
-        self.name = initialName
-        self.hint = initialHint
-        self.latitude = initialLatitude
-        self.longitude = initialLongitude
-        self.forwardEnabled = initialForwardEnabled
-        self.reverseEnabled = initialReverseEnabled
-        self.forwardInterval = forwardInterval
-        self.reverseInterval = reverseInterval
-        self.forwardPriority = initialForwardPriority
-        self.reversePriority = initialReversePriority
-        self.isEdit = isEdit
+        let settings = request.querySettings ?? PointQuerySettings()
+        self.request = request
+        self.name = request.name
+        self.hint = request.hint
+        self.latitude = request.latitude
+        self.longitude = request.longitude
+        self.forwardEnabled = settings.forwardEnabled
+        self.reverseEnabled = settings.reverseEnabled
+        self.forwardInterval = request.forwardInterval
+        self.reverseInterval = request.reverseInterval
+        self.forwardPriority = settings.forwardPriority
+        self.reversePriority = settings.reversePriority
         self.onSubmit = onSubmit
-        self.onResetForward = onResetForward
-        self.onResetReverse = onResetReverse
         self.onClose = onClose
         super.init()
     }
 
     func submit() {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else {
+        // Name first, as the fields are laid out; then the numbers have to
+        // parse before the shared validation can range-check them.
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             errorMessage = "Name is required."
             return
         }
-        let trimmedLat = latitude.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedLng = longitude.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let lat = Double(trimmedLat), lat >= -90, lat <= 90 else {
+        guard let lat = Double(latitude.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             errorMessage = "Invalid latitude."
             return
         }
-        guard let lng = Double(trimmedLng), lng >= -180, lng <= 180 else {
+        guard let lng = Double(longitude.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             errorMessage = "Invalid longitude."
             return
         }
-        onSubmit(trimmedName, lat, lng, forwardEnabled, reverseEnabled, hint, forwardPriority, reversePriority)
+        let properties: PointProperties
+        do {
+            properties = try AppDatabase.validatedPointProperties(PointProperties(
+                name: name,
+                hint: hint,
+                latitude: lat,
+                longitude: lng,
+                description: request.description,
+                source: request.source
+            ))
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        let result = PointFormResult(
+            properties: properties,
+            querySettings: showsQuerySettings
+                ? PointQuerySettings(
+                    forwardEnabled: forwardEnabled,
+                    reverseEnabled: reverseEnabled,
+                    forwardPriority: forwardPriority,
+                    reversePriority: reversePriority
+                )
+                : nil
+        )
+        if let failure = onSubmit(result) {
+            errorMessage = failure
+        }
     }
 
     func resetForward() {
-        onResetForward?()
+        request.onResetForward?()
         forwardInterval = 0
     }
 
     func resetReverse() {
-        onResetReverse?()
+        request.onResetReverse?()
         reverseInterval = 0
     }
 
@@ -548,7 +584,7 @@ private struct AddPointPopupView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(state.isEdit ? "Edit Point" : "Add Point")
+            Text(state.request.title)
                 .font(.headline)
                 .foregroundStyle(.primary)
 
@@ -581,20 +617,22 @@ private struct AddPointPopupView: View {
                     .frame(height: 22)
             }
 
-            queryRow(
-                label: "Forward",
-                isOn: $state.forwardEnabled,
-                priority: $state.forwardPriority,
-                interval: state.forwardInterval,
-                onReset: state.resetForward
-            )
-            queryRow(
-                label: "Reverse",
-                isOn: $state.reverseEnabled,
-                priority: $state.reversePriority,
-                interval: state.reverseInterval,
-                onReset: state.resetReverse
-            )
+            if state.showsQuerySettings {
+                queryRow(
+                    label: "Forward",
+                    isOn: $state.forwardEnabled,
+                    priority: $state.forwardPriority,
+                    interval: state.forwardInterval,
+                    onReset: state.resetForward
+                )
+                queryRow(
+                    label: "Reverse",
+                    isOn: $state.reverseEnabled,
+                    priority: $state.reversePriority,
+                    interval: state.reverseInterval,
+                    onReset: state.resetReverse
+                )
+            }
 
             if let errorMessage = state.errorMessage {
                 Text(errorMessage)
@@ -607,7 +645,7 @@ private struct AddPointPopupView: View {
                 // Submitting is ⌘Return only (WindowKeyCommandHandler below) —
                 // plain Return must never submit; in the Name field it inserts
                 // a "<br>" line break instead.
-                Button(state.isEdit ? "Save (⌘↩)" : "Submit (⌘↩)") {
+                Button("\(state.request.submitTitle) (⌘↩)") {
                     state.submit()
                 }
             }
