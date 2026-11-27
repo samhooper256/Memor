@@ -21,11 +21,14 @@ extension AppDatabase {
     }
 
     /// A point's properties as they are stored: the name trimmed and required,
-    /// the coordinates in range. The one check behind the point form and the
-    /// MCP tools.
+    /// the description and source trimmed, the coordinates in range. The one
+    /// check behind the point form and the MCP tools. (The hint is stored as
+    /// typed, as it always was.)
     static func validatedPointProperties(_ properties: PointProperties) throws -> PointProperties {
         var validated = properties
         validated.name = properties.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        validated.description = properties.description.trimmingCharacters(in: .whitespacesAndNewlines)
+        validated.source = properties.source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !validated.name.isEmpty else {
             throw PointValidationError(message: "Name is required.")
         }

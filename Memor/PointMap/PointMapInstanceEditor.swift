@@ -282,7 +282,7 @@ final class AddPointPopupController: ObservableObject {
 
         // Focus the Name editor once the hosting view has settled in the panel.
         DispatchQueue.main.async { [weak popupState] in
-            popupState?.nameFocusController.focusField(AddPointPopupState.nameFieldID)
+            popupState?.richFieldFocusController.focusField(AddPointPopupState.nameFieldID)
         }
     }
 
@@ -299,16 +299,22 @@ final class AddPointPopupController: ObservableObject {
 
 @MainActor
 final class AddPointPopupState: NSObject, ObservableObject, NSWindowDelegate {
-    // The Name field is a shared InstanceTextView, which routes focus and ⌘B/⌘I
-    // selection-wrapping through an AddInstanceFieldFocusController; the popup
-    // owns a private one with a single synthetic field id.
+    // The rich fields (Name, Description, Source) are shared InstanceTextViews,
+    // which route focus and ⌘B/⌘I selection-wrapping through an
+    // AddInstanceFieldFocusController; the popup owns a private one, with a
+    // synthetic field id for each.
     static let nameFieldID: Int64 = 1
-    let nameFocusController = AddInstanceFieldFocusController()
+    static let descriptionFieldID: Int64 = 2
+    static let sourceFieldID: Int64 = 3
+    let richFieldFocusController = AddInstanceFieldFocusController()
 
     @Published var name: String
     @Published var hint: String
     @Published var latitude: String
     @Published var longitude: String
+    // "point…": an NSObject already has a `description`.
+    @Published var pointDescription: String
+    @Published var pointSource: String
     @Published var forwardEnabled: Bool
     @Published var reverseEnabled: Bool
     // nil means "no stored interval" (a point this PointMap hasn't saved yet)
@@ -341,6 +347,8 @@ final class AddPointPopupState: NSObject, ObservableObject, NSWindowDelegate {
         self.hint = request.hint
         self.latitude = request.latitude
         self.longitude = request.longitude
+        self.pointDescription = request.description
+        self.pointSource = request.source
         self.forwardEnabled = settings.forwardEnabled
         self.reverseEnabled = settings.reverseEnabled
         self.forwardInterval = request.forwardInterval
@@ -374,8 +382,8 @@ final class AddPointPopupState: NSObject, ObservableObject, NSWindowDelegate {
                 hint: hint,
                 latitude: lat,
                 longitude: lng,
-                description: request.description,
-                source: request.source
+                description: pointDescription,
+                source: pointSource
             ))
         } catch {
             errorMessage = error.localizedDescription
@@ -411,8 +419,9 @@ final class AddPointPopupState: NSObject, ObservableObject, NSWindowDelegate {
         onClose(self)
     }
 
-    func wrapNameSelection(openTag: String, closeTag: String) {
-        _ = nameFocusController.wrapFocusedSelection(openTag: openTag, closeTag: closeTag)
+    /// ⌘B / ⌘I: wraps the selection of whichever rich field has focus.
+    func wrapRichFieldSelection(openTag: String, closeTag: String) {
+        _ = richFieldFocusController.wrapFocusedSelection(openTag: openTag, closeTag: closeTag)
     }
 
     /// Re-fits the borderless panel to the SwiftUI content after its height
@@ -690,22 +699,26 @@ private struct FlatAddPointField: View {
     }
 }
 
-/// The multi-line HTML Name editor: the shared instance-field text view (HTML
-/// syntax highlighting, Enter → "<br>" + newline, Shift+Enter → plain newline,
-/// undo, entity auto-replace) in the popup's flat chrome, auto-growing with its
-/// content while the panel re-fits around it.
-private struct AddPointNameField: View {
+/// One of the form's multi-line HTML editors — Name, Description, Source: the
+/// shared instance-field text view (HTML syntax highlighting, Enter → "<br>" +
+/// newline, Shift+Enter → plain newline, undo, entity auto-replace) in the
+/// popup's flat chrome, auto-growing with its content while the panel re-fits
+/// around it.
+private struct AddPointRichField: View {
     static let singleLineHeight: CGFloat = 24
 
     @ObservedObject var state: AddPointPopupState
+    @Binding var text: String
+    /// The field's id in the popup's focus controller (`AddPointPopupState.…FieldID`).
+    let fieldID: Int64
     @State private var isFocused = false
     @State private var editorHeight: CGFloat = singleLineHeight
 
     var body: some View {
         InstanceTextView(
-            text: $state.name,
-            focusController: state.nameFocusController,
-            fieldID: AddPointPopupState.nameFieldID,
+            text: $text,
+            focusController: state.richFieldFocusController,
+            fieldID: fieldID,
             onSubmit: {},
             onRequestHyperlink: nil,
             onContentHeightChange: { contentHeight in
@@ -727,6 +740,9 @@ private struct AddPointNameField: View {
 private struct AddPointPopupView: View {
     @ObservedObject var state: AddPointPopupState
 
+    /// Wide enough for the longest label, "Description:".
+    private static let labelWidth: CGFloat = 78
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(state.request.title)
@@ -735,21 +751,21 @@ private struct AddPointPopupView: View {
 
             HStack(alignment: .top, spacing: 6) {
                 Text("Name:")
-                    .frame(width: 48, alignment: .trailing)
+                    .frame(width: Self.labelWidth, alignment: .trailing)
                     .padding(.top, 3)
-                AddPointNameField(state: state)
+                AddPointRichField(state: state, text: $state.name, fieldID: AddPointPopupState.nameFieldID)
             }
 
             HStack(spacing: 6) {
                 Text("Hint:")
-                    .frame(width: 48, alignment: .trailing)
+                    .frame(width: Self.labelWidth, alignment: .trailing)
                 FlatAddPointField(text: $state.hint)
                     .frame(height: 22)
             }
 
             HStack(spacing: 6) {
                 Text("Lat:")
-                    .frame(width: 48, alignment: .trailing)
+                    .frame(width: Self.labelWidth, alignment: .trailing)
                 FlatAddPointField(
                     text: $state.latitude,
                     onPasteCoordinatePair: { pasted in
@@ -760,6 +776,22 @@ private struct AddPointPopupView: View {
                 Text("Lng:")
                 FlatAddPointField(text: $state.longitude)
                     .frame(height: 22)
+            }
+
+            // Kept with the point and editable here; not shown in Study or
+            // the Query Preview.
+            HStack(alignment: .top, spacing: 6) {
+                Text("Description:")
+                    .frame(width: Self.labelWidth, alignment: .trailing)
+                    .padding(.top, 3)
+                AddPointRichField(state: state, text: $state.pointDescription, fieldID: AddPointPopupState.descriptionFieldID)
+            }
+
+            HStack(alignment: .top, spacing: 6) {
+                Text("Source:")
+                    .frame(width: Self.labelWidth, alignment: .trailing)
+                    .padding(.top, 3)
+                AddPointRichField(state: state, text: $state.pointSource, fieldID: AddPointPopupState.sourceFieldID)
             }
 
             if !state.request.alsoInPointMaps.isEmpty {
@@ -811,7 +843,7 @@ private struct AddPointPopupView: View {
                 }
             }
         }
-        .frame(width: 400)
+        .frame(width: 430)
         .padding(12)
         .onChange(of: state.errorMessage) { _, _ in
             state.panelContentDidResize()
@@ -826,8 +858,8 @@ private struct AddPointPopupView: View {
                     }
                 },
                 onCommandReturn: state.submit,
-                onCommandB: { state.wrapNameSelection(openTag: "<b>", closeTag: "</b>") },
-                onCommandI: { state.wrapNameSelection(openTag: "<i>", closeTag: "</i>") }
+                onCommandB: { state.wrapRichFieldSelection(openTag: "<b>", closeTag: "</b>") },
+                onCommandI: { state.wrapRichFieldSelection(openTag: "<i>", closeTag: "</i>") }
             )
         }
     }
