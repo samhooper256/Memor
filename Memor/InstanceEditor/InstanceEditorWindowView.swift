@@ -66,7 +66,7 @@ struct InstanceEditorWindowView: View {
     @StateObject private var advancedSettingsController = AdvancedSettingsController()
 
     // Deletion confirmations for the map query lists
-    @State private var pendingPointMapDeletion: Set<PointMapEntryRef> = []
+    @State private var pendingPointMapDeletion: Set<Int64> = []
     @State private var isPointMapDeletionConfirmationPresented = false
     @State private var pendingBoundaryMapDeletion: Set<BoundaryMapEntryRef> = []
     @State private var isBoundaryMapDeletionConfirmationPresented = false
@@ -76,9 +76,11 @@ struct InstanceEditorWindowView: View {
     @State private var instanceDeletionMessage = ""
 
     // Transient map presentation state (per-mounted-editor; per-instance map data lives on the draft)
-    @State private var pointMapHoveredEntryID: String?
-    @State private var pointMapMapSelection: String?
-    @State private var pointMapListSelection: Set<PointMapEntryRef> = []
+    // Points are identified by their library point id throughout the editor
+    // (`PointMapEntryDraft.pointID`).
+    @State private var pointMapHoveredEntryID: Int64?
+    @State private var pointMapMapSelection: Int64?
+    @State private var pointMapListSelection: Set<Int64> = []
     @State private var boundaryMapListSelection: Set<BoundaryMapEntryRef> = []
     /// Opens the priority picker for the Points / Boundaries list's selected
     /// rows (its "Set Priority" items); anchored to whichever list is shown.
@@ -98,15 +100,15 @@ struct InstanceEditorWindowView: View {
     /// The point whose Edit Point popup an open request asked for
     /// (`requestedAutoEditAttachmentID`), parked until the window is key — see
     /// presentPendingAutoEditPointIfReady.
-    @State private var pendingAutoEditPointRef: PointMapEntryRef?
+    @State private var pendingAutoEditPointID: Int64?
     /// A Points-list row to scroll into view (the point an open request
     /// named — see selectRequestedPoint). The nonce makes a repeat request
     /// for the same row scroll again.
     @State private var pointMapListScrollRequest: PointMapListScrollRequest?
 
     private struct PointMapListScrollRequest: Equatable {
-        /// The row's ForEach id (`PointMapEntryRef.id`).
-        let rowID: String
+        /// The row's ForEach id (the entry's point id).
+        let rowID: Int64
         let nonce = UUID()
     }
     /// Identifies the latest settle timer of presentPendingAutoEditPointIfReady;
@@ -271,9 +273,8 @@ struct InstanceEditorWindowView: View {
             if requestedInstanceID == draft.loadedInstanceID {
                 // Still honor a request for one of its points: select it and
                 // open its popup.
-                if let autoEditAttachmentID = requestedAutoEditAttachmentID,
-                   draft.pointMapExistingPoints.contains(where: { $0.id == autoEditAttachmentID }) {
-                    selectRequestedPoint(autoEditAttachmentID)
+                if let autoEditAttachmentID = requestedAutoEditAttachmentID {
+                    selectRequestedPoint(attachmentID: autoEditAttachmentID)
                 }
                 return
             }
@@ -442,7 +443,7 @@ struct InstanceEditorWindowView: View {
         .onDisappear {
             // Floating panels outlive the editor subtree (tab switch or window
             // close) unless closed explicitly.
-            pendingAutoEditPointRef = nil
+            pendingAutoEditPointID = nil
             pointMapPointController.close()
             movePointsPickerController.close()
             hyperlinkSearchController.close()
@@ -629,27 +630,27 @@ struct InstanceEditorWindowView: View {
             MapReader { proxy in
                 ZStack {
                     Map(position: $draft.pointMapCameraPosition, selection: $pointMapMapSelection) {
-                        ForEach(pointMapDisplayEntries, id: \.id) { entry in
-                            Annotation("", coordinate: CLLocationCoordinate2D(latitude: entry.latitude, longitude: entry.longitude)) {
+                        ForEach(pointMapDisplayEntries) { entry in
+                            Annotation("", coordinate: CLLocationCoordinate2D(latitude: entry.point.latitude, longitude: entry.point.longitude)) {
                                 MapPointMarker(
-                                    name: entry.name,
+                                    name: entry.point.name,
                                     size: draft.pointMapPointSize.normalDiameter,
                                     // The Points list's highlighted (selected) rows: red
                                     // with the locator ring, as Study's pulse marks the
                                     // query point.
-                                    isHighlighted: pointMapListSelection.contains(entry.ref),
-                                    showsLocatorRing: pointMapListSelection.contains(entry.ref)
+                                    isHighlighted: pointMapListSelection.contains(entry.pointID),
+                                    showsLocatorRing: pointMapListSelection.contains(entry.pointID)
                                 ) { hovering in
                                     if hovering {
-                                        pointMapHoveredEntryID = entry.id
-                                        pointMapMapSelection = entry.id
-                                    } else if pointMapHoveredEntryID == entry.id {
+                                        pointMapHoveredEntryID = entry.pointID
+                                        pointMapMapSelection = entry.pointID
+                                    } else if pointMapHoveredEntryID == entry.pointID {
                                         pointMapHoveredEntryID = nil
                                         pointMapMapSelection = nil
                                     }
                                 }
                             }
-                            .tag(entry.id)
+                            .tag(entry.pointID)
                         }
                         ForEach(draft.pointMapBoundaryGeometries) { geo in
                             ForEach(Array(geo.geometry.rings.enumerated()), id: \.offset) { _, polygonRings in
@@ -725,15 +726,15 @@ struct InstanceEditorWindowView: View {
                 } else {
                     ScrollViewReader { proxy in
                     List(selection: $pointMapListSelection) {
-                        ForEach(pointMapDisplayEntries, id: \.id) { entry in
+                        ForEach(pointMapDisplayEntries) { entry in
                             PointMapEntryRow(
-                                name: entry.name,
-                                forwardEnabled: pointMapForwardBinding(for: entry.ref),
-                                reverseEnabled: pointMapReverseBinding(for: entry.ref),
-                                forwardPriority: pointMapPriorityBinding(for: entry.ref, isReverse: false),
-                                reversePriority: pointMapPriorityBinding(for: entry.ref, isReverse: true)
+                                name: entry.point.name,
+                                forwardEnabled: pointMapSettingBinding(for: entry.pointID, \.forwardEnabled),
+                                reverseEnabled: pointMapSettingBinding(for: entry.pointID, \.reverseEnabled),
+                                forwardPriority: pointMapSettingBinding(for: entry.pointID, \.forwardPriority),
+                                reversePriority: pointMapSettingBinding(for: entry.pointID, \.reversePriority)
                             )
-                            .tag(entry.ref)
+                            .tag(entry.pointID)
                         }
                     }
                     .listStyle(.inset)
@@ -749,47 +750,47 @@ struct InstanceEditorWindowView: View {
                         proxy.scrollTo(request.rowID, anchor: .center)
                         pointMapListScrollRequest = nil
                     }
-                    .contextMenu(forSelectionType: PointMapEntryRef.self) { refs in
-                        if !refs.isEmpty {
+                    .contextMenu(forSelectionType: Int64.self) { pointIDs in
+                        if !pointIDs.isEmpty {
                             Menu("Enable Queries") {
-                                Button("Forward") { setPointMapEntriesEnabled(refs, forward: true, reverse: nil) }
-                                Button("Reverse") { setPointMapEntriesEnabled(refs, forward: nil, reverse: true) }
+                                Button("Forward") { setPointMapEntries(pointIDs, \.forwardEnabled, to: true) }
+                                Button("Reverse") { setPointMapEntries(pointIDs, \.reverseEnabled, to: true) }
                             }
                             Menu("Disable Queries") {
-                                Button("Forward") { setPointMapEntriesEnabled(refs, forward: false, reverse: nil) }
-                                Button("Reverse") { setPointMapEntriesEnabled(refs, forward: nil, reverse: false) }
+                                Button("Forward") { setPointMapEntries(pointIDs, \.forwardEnabled, to: false) }
+                                Button("Reverse") { setPointMapEntries(pointIDs, \.reverseEnabled, to: false) }
                             }
                             // Draft-only like enabling: written on save. Each
                             // item opens the priority picker where the menu was.
                             Menu("Set Priority") {
-                                Button("Forward…") { presentPointMapPriorityPicker(refs, isReverse: false) }
-                                Button("Reverse…") { presentPointMapPriorityPicker(refs, isReverse: true) }
+                                Button("Forward…") { presentPointMapPriorityPicker(pointIDs, isReverse: false) }
+                                Button("Reverse…") { presentPointMapPriorityPicker(pointIDs, isReverse: true) }
                             }
-                            // Resetting writes SRS state directly to the saved points,
+                            // Resetting writes SRS state directly to the saved queries,
                             // so it's only meaningful once the instance exists (Edit mode).
                             if mode == .edit {
                                 Menu("Reset Queries") {
-                                    Button("Forward") { resetPointMapEntriesDueDates(refs, isReverse: false) }
-                                    Button("Reverse") { resetPointMapEntriesDueDates(refs, isReverse: true) }
+                                    Button("Forward") { resetPointMapEntriesDueDates(pointIDs, isReverse: false) }
+                                    Button("Reverse") { resetPointMapEntriesDueDates(pointIDs, isReverse: true) }
                                 }
-                                // Moving also writes directly to the DB (the points are
-                                // re-parented immediately, keeping their queries' SRS state).
+                                // Moving also writes directly to the DB (the attachments
+                                // are re-parented immediately, keeping their queries' SRS state).
                                 Button("Move to a different PointMap…") {
-                                    presentMovePointsPicker(refs)
+                                    presentMovePointsPicker(pointIDs)
                                 }
                             }
                             Divider()
-                            Button("Delete", role: .destructive) {
-                                requestDeletePointMapEntries(refs)
+                            Button("Remove from PointMap", role: .destructive) {
+                                requestRemovePointMapEntries(pointIDs)
                             }
                         }
-                    } primaryAction: { refs in
-                        if refs.count == 1, let ref = refs.first {
-                            presentEditPointPopup(for: ref)
+                    } primaryAction: { pointIDs in
+                        if pointIDs.count == 1, let pointID = pointIDs.first {
+                            presentEditPointPopup(for: pointID)
                         }
                     }
                     .onDeleteCommand {
-                        requestDeletePointMapEntries(pointMapListSelection)
+                        requestRemovePointMapEntries(pointMapListSelection)
                     }
                     }
                 }
@@ -803,20 +804,20 @@ struct InstanceEditorWindowView: View {
                     .stroke(Color.secondary.opacity(0.15), lineWidth: 1)
             }
             .alert(
-                pointMapDeletionTitle,
+                pointMapRemovalTitle,
                 isPresented: $isPointMapDeletionConfirmationPresented
             ) {
-                Button("Delete", role: .destructive) {
-                    let refs = pendingPointMapDeletion
+                Button("Remove", role: .destructive) {
+                    let pointIDs = pendingPointMapDeletion
                     pendingPointMapDeletion = []
-                    deletePointMapEntries(refs)
+                    removePointMapEntries(pointIDs)
                 }
                 .keyboardShortcut(.defaultAction)
                 Button("Cancel", role: .cancel) {
                     pendingPointMapDeletion = []
                 }
             } message: {
-                Text("This action is irreversible.")
+                Text(pointMapRemovalMessage)
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -833,39 +834,15 @@ struct InstanceEditorWindowView: View {
         }
     }
 
-    private struct PointMapDisplayEntry {
-        let ref: PointMapEntryRef
-        let name: String
-        let latitude: Double
-        let longitude: Double
-        var id: String { ref.id }
-    }
-
-    private var pointMapDisplayEntries: [PointMapDisplayEntry] {
-        var entries: [PointMapDisplayEntry] = []
-        entries.reserveCapacity(draft.pointMapExistingPoints.count + draft.pointMapNewPoints.count)
-        for point in draft.pointMapExistingPoints {
-            entries.append(PointMapDisplayEntry(
-                ref: .existing(point.id),
-                name: point.name,
-                latitude: point.latitude,
-                longitude: point.longitude
-            ))
-        }
-        for entry in draft.pointMapNewPoints {
-            entries.append(PointMapDisplayEntry(
-                ref: .new(entry.localID),
-                name: entry.name,
-                latitude: entry.latitude,
-                longitude: entry.longitude
-            ))
-        }
+    /// The PointMap's points as the list and the map show them: the draft's
+    /// entries in the chosen sort order.
+    private var pointMapDisplayEntries: [PointMapEntryDraft] {
         switch draft.pointMapSortMode {
         case .creation:
-            return entries
+            return draft.pointMapEntries
         case .alphabetical:
-            return entries.sorted { lhs, rhs in
-                lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            return draft.pointMapEntries.sorted { lhs, rhs in
+                lhs.point.name.localizedCaseInsensitiveCompare(rhs.point.name) == .orderedAscending
             }
         }
     }
@@ -905,8 +882,8 @@ struct InstanceEditorWindowView: View {
     private func resetPointMapState() {
         draft.pointMapTitle = ""
         draft.pointMapDescription = ""
-        draft.pointMapExistingPoints = []
-        draft.pointMapNewPoints = []
+        draft.pointMapEntries = []
+        draft.pointMapRemovedEntries = [:]
         draft.pointMapSortMode = .creation
         draft.pointMapShowAllPointsInQuestion = true
         draft.pointMapPointSize = .medium
@@ -929,8 +906,30 @@ struct InstanceEditorWindowView: View {
     private func loadPointMapInto(instance: PointMapInstanceWithPoints) {
         draft.pointMapTitle = instance.instance.title
         draft.pointMapDescription = instance.instance.description
-        draft.pointMapExistingPoints = instance.points
-        draft.pointMapNewPoints = []
+        // Each saved attachment, with the full point behind it (the instance
+        // fetch carries only what a map renders).
+        let pointsByID = (try? appDatabase.fetchPoints(ids: instance.points.map(\.pointID))) ?? [:]
+        draft.pointMapEntries = instance.points.map { attached in
+            PointMapEntryDraft(
+                pointID: attached.pointID,
+                attachmentID: attached.id,
+                point: pointsByID[attached.pointID]?.properties ?? PointProperties(
+                    name: attached.name,
+                    hint: attached.hint,
+                    latitude: attached.latitude,
+                    longitude: attached.longitude
+                ),
+                settings: PointQuerySettings(
+                    forwardEnabled: attached.forwardEnabled,
+                    reverseEnabled: attached.reverseEnabled,
+                    forwardPriority: attached.forwardPriority,
+                    reversePriority: attached.reversePriority
+                ),
+                forwardInterval: attached.forwardInterval,
+                reverseInterval: attached.reverseInterval
+            )
+        }
+        draft.pointMapRemovedEntries = [:]
         draft.pointMapSortMode = .creation
         draft.pointMapShowAllPointsInQuestion = instance.instance.showAllPointsInQuestion
         draft.pointMapPointSize = instance.instance.pointSize
@@ -1031,24 +1030,24 @@ struct InstanceEditorWindowView: View {
     private func mapContextMenuActions(at localPoint: CGPoint, proxy: MapProxy) -> [MapMenuAction] {
         let hitRadius: CGFloat = 12
         for entry in pointMapDisplayEntries {
-            let entryCoord = CLLocationCoordinate2D(latitude: entry.latitude, longitude: entry.longitude)
+            let entryCoord = CLLocationCoordinate2D(latitude: entry.point.latitude, longitude: entry.point.longitude)
             guard let entryLocal = proxy.convert(entryCoord, to: .local) else { continue }
             let dx = entryLocal.x - localPoint.x
             let dy = entryLocal.y - localPoint.y
             if dx * dx + dy * dy <= hitRadius * hitRadius {
-                let ref = entry.ref
+                let pointID = entry.pointID
                 var actions: [MapMenuAction] = [
-                    MapMenuAction(title: "Edit") { presentEditPointPopup(for: ref) }
+                    MapMenuAction(title: "Edit") { presentEditPointPopup(for: pointID) }
                 ]
-                // Resetting writes SRS state directly to the saved point, so it's only
-                // meaningful once the instance exists (Edit mode), matching the points
-                // list's "Reset Queries" submenu.
+                // Resetting writes SRS state directly to the saved queries, so it's
+                // only meaningful once the instance exists (Edit mode), matching the
+                // points list's "Reset Queries" submenu.
                 if mode == .edit {
                     actions.append(MapMenuAction(title: "Reset all queries") {
-                        resetAllPointMapEntryQueries(ref)
+                        resetAllPointMapEntryQueries(pointID)
                     })
                 }
-                actions.append(MapMenuAction(title: "Delete") { removePointMapEntry(ref) })
+                actions.append(MapMenuAction(title: "Remove from PointMap") { removePointMapEntries([pointID]) })
                 return actions
             }
         }
@@ -1074,44 +1073,65 @@ struct InstanceEditorWindowView: View {
     private func pointMapDoubleClickEdit(at localPoint: CGPoint, proxy: MapProxy) -> Bool {
         let hitRadius: CGFloat = 12
         for entry in pointMapDisplayEntries {
-            let entryCoord = CLLocationCoordinate2D(latitude: entry.latitude, longitude: entry.longitude)
+            let entryCoord = CLLocationCoordinate2D(latitude: entry.point.latitude, longitude: entry.point.longitude)
             guard let entryLocal = proxy.convert(entryCoord, to: .local) else { continue }
             let dx = entryLocal.x - localPoint.x
             let dy = entryLocal.y - localPoint.y
             if dx * dx + dy * dy <= hitRadius * hitRadius {
-                presentEditPointPopup(for: entry.ref)
+                presentEditPointPopup(for: entry.pointID)
                 return true
             }
         }
         return false
     }
 
-    private func presentAddPointPopup(initialLatitude: String = "", initialLongitude: String = "") {
+    /// The form for a point that doesn't exist yet. Submitting it creates the
+    /// point in the library AT ONCE — it exists from then on whatever becomes
+    /// of this PointMap's draft — and lists it here; its being in this
+    /// PointMap, like its query settings, is written by the PointMap's save.
+    private func presentAddPointPopup(
+        initialName: String = "",
+        initialLatitude: String = "",
+        initialLongitude: String = ""
+    ) {
         let window = NSApp.keyWindow
         pointMapPointController.present(
             from: window,
             request: PointFormRequest(
                 title: "Add Point",
                 submitTitle: "Submit",
+                name: initialName,
                 latitude: initialLatitude,
                 longitude: initialLongitude,
                 querySettings: PointQuerySettings()
             )
         ) { result in
-            let settings = result.querySettings ?? PointQuerySettings()
-            let entry = PointMapPointDraftEntry(
-                localID: UUID(),
-                name: result.properties.name,
-                latitude: result.properties.latitude,
-                longitude: result.properties.longitude,
-                forwardEnabled: settings.forwardEnabled,
-                reverseEnabled: settings.reverseEnabled,
-                hint: result.properties.hint,
-                forwardPriority: settings.forwardPriority,
-                reversePriority: settings.reversePriority
-            )
-            draft.pointMapNewPoints.append(entry)
-            return nil
+            do {
+                let pointID = try appDatabase.createPoint(result.properties)
+                NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
+                addPointMapEntry(
+                    pointID: pointID,
+                    point: result.properties,
+                    settings: result.querySettings ?? PointQuerySettings()
+                )
+                return nil
+            } catch {
+                return "Couldn't create the point: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Lists a library point in this PointMap's draft. A saved point that was
+    /// removed earlier in this session comes back as it was — same attachment,
+    /// same intervals — since nothing of it has been deleted yet; a point
+    /// already listed is left alone.
+    private func addPointMapEntry(pointID: Int64, point: PointProperties, settings: PointQuerySettings = PointQuerySettings()) {
+        guard !draft.pointMapEntries.contains(where: { $0.pointID == pointID }) else { return }
+        if var restored = draft.pointMapRemovedEntries.removeValue(forKey: pointID) {
+            restored.point = point
+            draft.pointMapEntries.append(restored)
+        } else {
+            draft.pointMapEntries.append(PointMapEntryDraft(pointID: pointID, point: point, settings: settings))
         }
     }
 
@@ -1125,25 +1145,25 @@ struct InstanceEditorWindowView: View {
     /// 0.15 s timer presented the popup over the still-key opener, and the
     /// edit window taking key status a moment later killed it — the "flashes
     /// and disappears" report from Study mode (Nov 2026). So the request is
-    /// parked in `pendingAutoEditPointRef` and this runs from whichever comes
+    /// parked in `pendingAutoEditPointID` and this runs from whichever comes
     /// last: the load, the host window's report, or the window becoming key.
     /// A short settle delay keeps the popup clear of the window's own
     /// ordering; another key change meanwhile restarts it (the nonce), and a
     /// check that fails leaves the request parked for the next key change.
     private func presentPendingAutoEditPointIfReady() {
-        guard pendingAutoEditPointRef != nil, let window = hostWindow, window.isKeyWindow else { return }
+        guard pendingAutoEditPointID != nil, let window = hostWindow, window.isKeyWindow else { return }
         let nonce = UUID()
         autoEditPointSettleNonce = nonce
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             guard autoEditPointSettleNonce == nonce,
-                  let ref = pendingAutoEditPointRef,
+                  let pointID = pendingAutoEditPointID,
                   let window = hostWindow, window.isKeyWindow else { return }
-            pendingAutoEditPointRef = nil
+            pendingAutoEditPointID = nil
             // Scroll to the point's row again now that the window is on
             // screen and settled: the request made at load time can reach
             // the list before a newly opened window has laid it out.
-            pointMapListScrollRequest = PointMapListScrollRequest(rowID: ref.id)
-            presentEditPointPopup(for: ref, from: window)
+            pointMapListScrollRequest = PointMapListScrollRequest(rowID: pointID)
+            presentEditPointPopup(for: pointID, from: window)
         }
     }
 
@@ -1152,223 +1172,166 @@ struct InstanceEditorWindowView: View {
     /// Preview's Edit Instance on a PointMap query): it becomes THE selection
     /// of the Points list — which is also what highlights it on the map (red,
     /// with the magenta locator ring) — its row is scrolled into view, and
-    /// its Edit Point popup is parked to open once the window is key.
-    private func selectRequestedPoint(_ attachmentID: Int64) {
-        let ref = PointMapEntryRef.existing(attachmentID)
-        pointMapListSelection = [ref]
-        pointMapListScrollRequest = PointMapListScrollRequest(rowID: ref.id)
-        pendingAutoEditPointRef = ref
+    /// its Edit Point popup is parked to open once the window is key. Those
+    /// callers name the point by its ATTACHMENT (what a query carries); the
+    /// editor's own id for it is the library point's. A request for an
+    /// attachment this PointMap's list doesn't hold does nothing.
+    private func selectRequestedPoint(attachmentID: Int64) {
+        guard let pointID = draft.pointMapEntries.first(where: { $0.attachmentID == attachmentID })?.pointID else {
+            return
+        }
+        pointMapListSelection = [pointID]
+        pointMapListScrollRequest = PointMapListScrollRequest(rowID: pointID)
+        pendingAutoEditPointID = pointID
         presentPendingAutoEditPointIfReady()
     }
 
     /// `window` positions the popup and must be key, or the popup is dismissed
     /// the moment it opens: the key window for the user's own clicks, the
     /// editor's window for the parked auto-edit request.
-    private func presentEditPointPopup(for ref: PointMapEntryRef, from window: NSWindow? = NSApp.keyWindow) {
-        switch ref {
-        case .existing(let id):
-            guard let point = draft.pointMapExistingPoints.first(where: { $0.id == id }) else { return }
-            pointMapPointController.present(
-                from: window,
-                request: PointFormRequest(
-                    title: "Edit Point",
-                    submitTitle: "Save",
-                    name: point.name,
-                    hint: point.hint,
-                    latitude: String(point.latitude),
-                    longitude: String(point.longitude),
-                    querySettings: PointQuerySettings(
-                        forwardEnabled: point.forwardEnabled,
-                        reverseEnabled: point.reverseEnabled,
-                        forwardPriority: point.forwardPriority,
-                        reversePriority: point.reversePriority
-                    ),
-                    forwardInterval: point.forwardInterval,
-                    reverseInterval: point.reverseInterval,
-                    onResetForward: {
-                        try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: id, isReverse: false)
-                        if let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) {
-                            draft.pointMapExistingPoints[idx].forwardInterval = 0
-                        }
-                    },
-                    onResetReverse: {
-                        try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: id, isReverse: true)
-                        if let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) {
-                            draft.pointMapExistingPoints[idx].reverseInterval = 0
-                        }
-                    }
-                )
-            ) { result in
-                guard let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) else { return nil }
-                let existing = draft.pointMapExistingPoints[idx]
-                let settings = result.querySettings ?? PointQuerySettings()
-                draft.pointMapExistingPoints[idx] = PointMapPoint(
-                    id: existing.id,
-                    instanceID: existing.instanceID,
-                    pointID: existing.pointID,
-                    name: result.properties.name,
-                    latitude: result.properties.latitude,
-                    longitude: result.properties.longitude,
-                    forwardEnabled: settings.forwardEnabled,
-                    reverseEnabled: settings.reverseEnabled,
-                    forwardInterval: existing.forwardInterval,
-                    reverseInterval: existing.reverseInterval,
-                    forwardPriority: settings.forwardPriority,
-                    reversePriority: settings.reversePriority,
-                    hint: result.properties.hint
-                )
-                return nil
+    ///
+    /// The form's two halves are saved differently. The POINT's fields (name,
+    /// hint, coordinates) are written to the library as the form is saved,
+    /// and so change on every PointMap showing the point — the form names
+    /// the others. This PointMap's query settings go to the draft and wait
+    /// for the PointMap's own save.
+    private func presentEditPointPopup(for pointID: Int64, from window: NSWindow? = NSApp.keyWindow) {
+        guard let entry = draft.pointMapEntries.first(where: { $0.pointID == pointID }) else { return }
+        // Reset Due Date writes to a saved attachment's queries; a point this
+        // PointMap hasn't saved has none, and passing no intervals hides the
+        // buttons.
+        let attachmentID = mode == .edit ? entry.attachmentID : nil
+        let otherPointMaps = ((try? appDatabase.fetchPointMapUsages(pointID: pointID)) ?? [])
+            .filter { $0.instanceID != draft.loadedInstanceID }
+            .map { $0.title.isEmpty ? "(untitled)" : $0.title }
+        pointMapPointController.present(
+            from: window,
+            request: PointFormRequest(
+                title: "Edit Point",
+                submitTitle: "Save",
+                name: entry.point.name,
+                hint: entry.point.hint,
+                latitude: String(entry.point.latitude),
+                longitude: String(entry.point.longitude),
+                description: entry.point.description,
+                source: entry.point.source,
+                querySettings: entry.settings,
+                forwardInterval: attachmentID == nil ? nil : entry.forwardInterval,
+                reverseInterval: attachmentID == nil ? nil : entry.reverseInterval,
+                onResetForward: {
+                    guard let attachmentID else { return }
+                    try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: attachmentID, isReverse: false)
+                    updatePointMapEntry(pointID) { $0.forwardInterval = 0 }
+                },
+                onResetReverse: {
+                    guard let attachmentID else { return }
+                    try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: attachmentID, isReverse: true)
+                    updatePointMapEntry(pointID) { $0.reverseInterval = 0 }
+                },
+                alsoInPointMaps: otherPointMaps
+            )
+        ) { result in
+            guard let current = draft.pointMapEntries.first(where: { $0.pointID == pointID }) else { return nil }
+            if result.properties != current.point {
+                do {
+                    try appDatabase.updatePoint(id: pointID, result.properties)
+                    NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
+                } catch {
+                    return "Couldn't save the point: \(error.localizedDescription)"
+                }
             }
-        case .new(let localID):
-            guard let entry = draft.pointMapNewPoints.first(where: { $0.localID == localID }) else { return }
-            pointMapPointController.present(
-                from: window,
-                request: PointFormRequest(
-                    title: "Edit Point",
-                    submitTitle: "Save",
-                    name: entry.name,
-                    hint: entry.hint,
-                    latitude: String(entry.latitude),
-                    longitude: String(entry.longitude),
-                    querySettings: PointQuerySettings(
-                        forwardEnabled: entry.forwardEnabled,
-                        reverseEnabled: entry.reverseEnabled,
-                        forwardPriority: entry.forwardPriority,
-                        reversePriority: entry.reversePriority
-                    )
-                )
-            ) { result in
-                guard let idx = draft.pointMapNewPoints.firstIndex(where: { $0.localID == localID }) else { return nil }
-                let settings = result.querySettings ?? PointQuerySettings()
-                draft.pointMapNewPoints[idx] = PointMapPointDraftEntry(
-                    localID: localID,
-                    name: result.properties.name,
-                    latitude: result.properties.latitude,
-                    longitude: result.properties.longitude,
-                    forwardEnabled: settings.forwardEnabled,
-                    reverseEnabled: settings.reverseEnabled,
-                    hint: result.properties.hint,
-                    forwardPriority: settings.forwardPriority,
-                    reversePriority: settings.reversePriority
-                )
-                return nil
+            updatePointMapEntry(pointID) { entry in
+                entry.point = result.properties
+                entry.settings = result.querySettings ?? entry.settings
             }
+            return nil
         }
     }
 
-    private func removePointMapEntry(_ ref: PointMapEntryRef) {
-        switch ref {
-        case .existing(let id):
-            draft.pointMapExistingPoints.removeAll { $0.id == id }
-        case .new(let localID):
-            draft.pointMapNewPoints.removeAll { $0.localID == localID }
-        }
+    /// Mutates one entry of the draft's point list in place.
+    private func updatePointMapEntry(_ pointID: Int64, _ update: (inout PointMapEntryDraft) -> Void) {
+        guard let index = draft.pointMapEntries.firstIndex(where: { $0.pointID == pointID }) else { return }
+        update(&draft.pointMapEntries[index])
     }
 
-    private func deletePointMapEntries(_ refs: Set<PointMapEntryRef>) {
-        for ref in refs {
-            removePointMapEntry(ref)
+    /// Takes points out of this PointMap's draft. Nothing is deleted: the
+    /// points stay in the library, and a saved point's attachment (with its
+    /// queries' progress) is only detached when the PointMap is saved — until
+    /// then its entry is kept aside, to come back intact if the point is
+    /// added again.
+    private func removePointMapEntries(_ pointIDs: Set<Int64>) {
+        for entry in draft.pointMapEntries where pointIDs.contains(entry.pointID) && entry.attachmentID != nil {
+            draft.pointMapRemovedEntries[entry.pointID] = entry
         }
-        pointMapListSelection.subtract(refs)
+        draft.pointMapEntries.removeAll { pointIDs.contains($0.pointID) }
+        pointMapListSelection.subtract(pointIDs)
     }
 
-    private func requestDeletePointMapEntries(_ refs: Set<PointMapEntryRef>) {
-        guard !refs.isEmpty else { return }
-        pendingPointMapDeletion = refs
+    private func requestRemovePointMapEntries(_ pointIDs: Set<Int64>) {
+        guard !pointIDs.isEmpty else { return }
+        pendingPointMapDeletion = pointIDs
         isPointMapDeletionConfirmationPresented = true
     }
 
-    private var pointMapDeletionTitle: String {
+    private var pointMapRemovalTitle: String {
         let count = pendingPointMapDeletion.count
         return count == 1
-            ? "Are you sure you want to delete this point?"
-            : "Are you sure you want to delete these \(count) points?"
+            ? "Remove this point from the PointMap?"
+            : "Remove these \(count) points from the PointMap?"
     }
 
-    // Two-way bindings from a row's checkboxes into the backing point arrays.
-    private func pointMapForwardBinding(for ref: PointMapEntryRef) -> Binding<Bool> {
-        Binding(
-            get: { pointMapEntryFlags(for: ref).forward },
-            set: { setPointMapEntryFlags(for: ref, forward: $0, reverse: nil) }
-        )
+    private var pointMapRemovalMessage: String {
+        pendingPointMapDeletion.count == 1
+            ? "Its queries in this PointMap are deleted, with their study progress, when you save. The point itself is kept."
+            : "Their queries in this PointMap are deleted, with their study progress, when you save. The points themselves are kept."
     }
 
-    private func pointMapReverseBinding(for ref: PointMapEntryRef) -> Binding<Bool> {
-        Binding(
-            get: { pointMapEntryFlags(for: ref).reverse },
-            set: { setPointMapEntryFlags(for: ref, forward: nil, reverse: $0) }
-        )
-    }
-
-    private func pointMapEntryFlags(for ref: PointMapEntryRef) -> (forward: Bool, reverse: Bool) {
-        switch ref {
-        case .existing(let id):
-            guard let point = draft.pointMapExistingPoints.first(where: { $0.id == id }) else { return (true, false) }
-            return (point.forwardEnabled, point.reverseEnabled)
-        case .new(let localID):
-            guard let draft = draft.pointMapNewPoints.first(where: { $0.localID == localID }) else { return (true, false) }
-            return (draft.forwardEnabled, draft.reverseEnabled)
-        }
-    }
-
-    private func setPointMapEntryFlags(for ref: PointMapEntryRef, forward: Bool?, reverse: Bool?) {
-        switch ref {
-        case .existing(let id):
-            guard let index = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) else { return }
-            if let forward { draft.pointMapExistingPoints[index].forwardEnabled = forward }
-            if let reverse { draft.pointMapExistingPoints[index].reverseEnabled = reverse }
-        case .new(let localID):
-            guard let index = draft.pointMapNewPoints.firstIndex(where: { $0.localID == localID }) else { return }
-            if let forward { draft.pointMapNewPoints[index].forwardEnabled = forward }
-            if let reverse { draft.pointMapNewPoints[index].reverseEnabled = reverse }
-        }
-    }
-
-    // Bulk enable/disable a query direction across all selected points (used by the
-    // points list's "Enable Queries" / "Disable Queries" context-menu submenus).
-    private func setPointMapEntriesEnabled(_ refs: Set<PointMapEntryRef>, forward: Bool?, reverse: Bool?) {
-        for ref in refs {
-            setPointMapEntryFlags(for: ref, forward: forward, reverse: reverse)
-        }
-    }
-
-    // A point direction's drafted query priority (written on save).
-    private func pointMapPriorityBinding(for ref: PointMapEntryRef, isReverse: Bool) -> Binding<Int> {
+    // A two-way binding from a row's control (a direction's checkbox or
+    // priority badge) into one of the entry's drafted query settings, all of
+    // which are written on save.
+    private func pointMapSettingBinding<Value>(
+        for pointID: Int64,
+        _ keyPath: WritableKeyPath<PointQuerySettings, Value>
+    ) -> Binding<Value> {
         Binding(
             get: {
-                switch ref {
-                case .existing(let id):
-                    guard let point = draft.pointMapExistingPoints.first(where: { $0.id == id }) else { return QUERY_PRIORITY_DEFAULT }
-                    return isReverse ? point.reversePriority : point.forwardPriority
-                case .new(let localID):
-                    guard let entry = draft.pointMapNewPoints.first(where: { $0.localID == localID }) else { return QUERY_PRIORITY_DEFAULT }
-                    return isReverse ? entry.reversePriority : entry.forwardPriority
-                }
+                let settings = draft.pointMapEntries.first(where: { $0.pointID == pointID })?.settings
+                return (settings ?? PointQuerySettings())[keyPath: keyPath]
             },
-            set: { setPointMapEntriesPriority([ref], isReverse: isReverse, priority: $0) }
+            set: { setPointMapEntries([pointID], keyPath, to: $0) }
         )
+    }
+
+    // Sets one drafted query setting across the given points: the list's
+    // "Enable Queries" / "Disable Queries" submenus and its priority picker,
+    // and a single row's own controls. A priority applies whether or not its
+    // direction is enabled, so enabling it afterwards keeps the chosen value.
+    private func setPointMapEntries<Value>(
+        _ pointIDs: Set<Int64>,
+        _ keyPath: WritableKeyPath<PointQuerySettings, Value>,
+        to value: Value
+    ) {
+        for index in draft.pointMapEntries.indices where pointIDs.contains(draft.pointMapEntries[index].pointID) {
+            draft.pointMapEntries[index].settings[keyPath: keyPath] = value
+        }
     }
 
     /// Opens the priority picker for one direction of the selected points —
     /// the Points list's "Set Priority ▸ Forward… / Reverse…" — where the menu
     /// was. The points' shared drafted priority is checked.
-    private func presentPointMapPriorityPicker(_ refs: Set<PointMapEntryRef>, isReverse: Bool) {
-        guard !refs.isEmpty else { return }
-        let priorities = Set(refs.compactMap { ref -> Int? in
-            switch ref {
-            case .existing(let id):
-                guard let point = draft.pointMapExistingPoints.first(where: { $0.id == id }) else { return nil }
-                return isReverse ? point.reversePriority : point.forwardPriority
-            case .new(let localID):
-                guard let entry = draft.pointMapNewPoints.first(where: { $0.localID == localID }) else { return nil }
-                return isReverse ? entry.reversePriority : entry.forwardPriority
-            }
-        })
+    private func presentPointMapPriorityPicker(_ pointIDs: Set<Int64>, isReverse: Bool) {
+        guard !pointIDs.isEmpty else { return }
+        let keyPath: WritableKeyPath<PointQuerySettings, Int> = isReverse ? \.reversePriority : \.forwardPriority
+        let priorities = Set(
+            draft.pointMapEntries
+                .filter { pointIDs.contains($0.pointID) }
+                .map { $0.settings[keyPath: keyPath] }
+        )
         mapListPriorityPicker.presentAtPointer(
-            title: Self.mapQueryPriorityTitle(count: refs.count, isReverse: isReverse, plural: "Points"),
+            title: Self.mapQueryPriorityTitle(count: pointIDs.count, isReverse: isReverse, plural: "Points"),
             currentPriority: priorities.count == 1 ? priorities.first : nil
         ) { priority in
-            setPointMapEntriesPriority(refs, isReverse: isReverse, priority: priority)
+            setPointMapEntries(pointIDs, keyPath, to: priority)
         }
     }
 
@@ -1380,37 +1343,33 @@ struct InstanceEditorWindowView: View {
         return count == 1 ? "\(direction) Priority" : "\(direction) Priority of \(count) \(plural)"
     }
 
-    // Bulk-sets one direction's drafted priority (the pick made in the
-    // Points list's priority picker). Applies whether or not the direction is
-    // enabled, so enabling it afterwards keeps the chosen priority.
-    private func setPointMapEntriesPriority(_ refs: Set<PointMapEntryRef>, isReverse: Bool, priority: Int) {
-        for ref in refs {
-            switch ref {
-            case .existing(let id):
-                guard let index = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) else { continue }
-                if isReverse {
-                    draft.pointMapExistingPoints[index].reversePriority = priority
-                } else {
-                    draft.pointMapExistingPoints[index].forwardPriority = priority
-                }
-            case .new(let localID):
-                guard let index = draft.pointMapNewPoints.firstIndex(where: { $0.localID == localID }) else { continue }
-                if isReverse {
-                    draft.pointMapNewPoints[index].reversePriority = priority
-                } else {
-                    draft.pointMapNewPoints[index].forwardPriority = priority
-                }
-            }
+    /// The saved attachments (this PointMap's rows, whose queries hold study
+    /// progress) of the given points; a point this PointMap hasn't saved has
+    /// none.
+    private func pointMapAttachmentIDs(of pointIDs: Set<Int64>) -> [Int64] {
+        draft.pointMapEntries
+            .filter { pointIDs.contains($0.pointID) }
+            .compactMap(\.attachmentID)
+    }
+
+    /// Zeroes the drafted display copies of intervals the database just reset.
+    private func clearPointMapEntryIntervals(_ pointIDs: Set<Int64>, forward: Bool, reverse: Bool) {
+        for index in draft.pointMapEntries.indices where pointIDs.contains(draft.pointMapEntries[index].pointID) {
+            guard draft.pointMapEntries[index].attachmentID != nil else { continue }
+            if forward { draft.pointMapEntries[index].forwardInterval = 0 }
+            if reverse { draft.pointMapEntries[index].reverseInterval = 0 }
         }
     }
 
     // Resets both directions' SRS state for a single point (the map right-click
     // "Reset all queries" item).
-    private func resetAllPointMapEntryQueries(_ ref: PointMapEntryRef) {
-        guard case .existing(let attachmentID) = ref else { return }
+    private func resetAllPointMapEntryQueries(_ pointID: Int64) {
+        let attachmentIDs = pointMapAttachmentIDs(of: [pointID])
+        guard !attachmentIDs.isEmpty else { return }
         do {
-            let forward = try appDatabase.resetPointMapAttachmentDueDates(attachmentIDs: [attachmentID], isReverse: false)
-            let reverse = try appDatabase.resetPointMapAttachmentDueDates(attachmentIDs: [attachmentID], isReverse: true)
+            let forward = try appDatabase.resetPointMapAttachmentDueDates(attachmentIDs: attachmentIDs, isReverse: false)
+            let reverse = try appDatabase.resetPointMapAttachmentDueDates(attachmentIDs: attachmentIDs, isReverse: true)
+            clearPointMapEntryIntervals([pointID], forward: true, reverse: true)
             NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
             showToast(message: "Reset due dates for \(forward + reverse) queries", style: .success)
         } catch {
@@ -1419,16 +1378,14 @@ struct InstanceEditorWindowView: View {
     }
 
     // Reset the due dates for one query direction across all selected saved points
-    // (Edit mode only — new points have no persisted queries yet). Writes straight to
-    // the DB and reports how many queries were actually reset via a green toast.
-    private func resetPointMapEntriesDueDates(_ refs: Set<PointMapEntryRef>, isReverse: Bool) {
-        let attachmentIDs = refs.compactMap { ref -> Int64? in
-            if case .existing(let id) = ref { return id }
-            return nil
-        }
+    // (Edit mode only — a point the PointMap hasn't saved has no queries yet). Writes
+    // straight to the DB and reports how many queries were actually reset via a green toast.
+    private func resetPointMapEntriesDueDates(_ pointIDs: Set<Int64>, isReverse: Bool) {
+        let attachmentIDs = pointMapAttachmentIDs(of: pointIDs)
         guard !attachmentIDs.isEmpty else { return }
         do {
             let count = try appDatabase.resetPointMapAttachmentDueDates(attachmentIDs: attachmentIDs, isReverse: isReverse)
+            clearPointMapEntryIntervals(pointIDs, forward: !isReverse, reverse: isReverse)
             NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
             showToast(message: "Reset due dates for \(count) queries", style: .success)
         } catch {
@@ -1437,15 +1394,14 @@ struct InstanceEditorWindowView: View {
     }
 
     // Opens the "Move to a different PointMap…" picker for the selected points
-    // (Edit mode only). Snapshots the drafted point data up front so the move
-    // writes what the sidebar shows, unsaved edits included.
-    private func presentMovePointsPicker(_ refs: Set<PointMapEntryRef>) {
-        guard mode == .edit, !refs.isEmpty else { return }
-        let existingPoints = draft.pointMapExistingPoints.filter { refs.contains(.existing($0.id)) }
-        let newEntries = draft.pointMapNewPoints.filter { refs.contains(.new($0.localID)) }
-        guard !existingPoints.isEmpty || !newEntries.isEmpty else { return }
+    // (Edit mode only). Snapshots the drafted query settings up front so the
+    // move writes what the sidebar shows, unsaved edits included.
+    private func presentMovePointsPicker(_ pointIDs: Set<Int64>) {
+        guard mode == .edit, !pointIDs.isEmpty else { return }
+        let entries = draft.pointMapEntries.filter { pointIDs.contains($0.pointID) }
+        guard !entries.isEmpty else { return }
         let maps = (try? appDatabase.fetchPointMapInstanceList()) ?? []
-        let pointCount = existingPoints.count + newEntries.count
+        let pointCount = entries.count
         movePointsPickerController.present(
             from: NSApp.keyWindow,
             title: pointCount == 1 ? "Move 1 Point to…" : "Move \(pointCount) Points to…",
@@ -1460,55 +1416,51 @@ struct InstanceEditorWindowView: View {
                 )
             }
         ) { target in
-            movePointMapEntries(existingPoints: existingPoints, newEntries: newEntries, to: target)
+            movePointMapEntries(entries, to: target)
         }
     }
 
     // Moves the points to the chosen PointMap immediately (no save needed):
-    // saved points are re-parented in the DB — their enabled queries keep their
-    // SRS state — and unsaved draft points are inserted into the target. The
-    // moved points then leave this editor's draft so a later save of the source
-    // instance doesn't touch them.
-    private func movePointMapEntries(
-        existingPoints: [PointMapPoint],
-        newEntries: [PointMapPointDraftEntry],
-        to target: PickerPanelItem
-    ) {
-        let newDrafts = newEntries.map { entry in
-            AppDatabase.PointMapPointDraft(
-                name: entry.name,
-                latitude: entry.latitude,
-                longitude: entry.longitude,
-                forwardEnabled: entry.forwardEnabled,
-                reverseEnabled: entry.reverseEnabled,
-                hint: entry.hint,
-                forwardPriority: entry.forwardPriority,
-                reversePriority: entry.reversePriority
-            )
-        }
+    // a saved point's attachment is re-parented in the DB — its enabled queries
+    // keep their SRS state — and a point this PointMap hasn't saved is attached
+    // to the target. The moved points then leave this editor's draft, so a
+    // later save of the source instance doesn't touch them. A point the target
+    // already has stays here and is reported.
+    private func movePointMapEntries(_ entries: [PointMapEntryDraft], to target: PickerPanelItem) {
+        guard let sourceInstanceID = draft.loadedInstanceID else { return }
+        let drafts = entries.map(pointMapAttachmentDraft)
         do {
-            try appDatabase.movePointMapPoints(
-                existingPoints: existingPoints,
-                newPoints: newDrafts,
-                toInstanceID: target.id
-            )
-            let existingIDs = Set(existingPoints.map(\.id))
-            let newLocalIDs = Set(newEntries.map(\.localID))
-            draft.pointMapExistingPoints.removeAll { existingIDs.contains($0.id) }
-            draft.pointMapNewPoints.removeAll { newLocalIDs.contains($0.localID) }
+            let result = try appDatabase.movePointMapPoints(drafts, from: sourceInstanceID, to: target.id)
+            let movedIDs = Set(result.movedPointIDs)
+            draft.pointMapEntries.removeAll { movedIDs.contains($0.pointID) }
             // The move is already written, so the moved points leaving the
             // draft is not an unsaved change: they leave the baseline too.
-            editBaseline?.pointMap?.existingPoints.removeAll { existingIDs.contains($0.id) }
-            pointMapListSelection.subtract(
-                existingIDs.map(PointMapEntryRef.existing) + newLocalIDs.map(PointMapEntryRef.new)
-            )
+            for pointID in movedIDs {
+                editBaseline?.pointMap?.points.removeValue(forKey: pointID)
+            }
+            pointMapListSelection.subtract(movedIDs)
             NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
-            let count = existingPoints.count + newEntries.count
-            let noun = count == 1 ? "point" : "points"
-            showToast(message: "Moved \(count) \(noun) to \u{201C}\(target.title)\u{201D}.", style: .success)
+            let moved = movedIDs.count
+            let skipped = result.skippedPointIDs.count
+            var message = "Moved \(moved) \(moved == 1 ? "point" : "points") to \u{201C}\(target.title)\u{201D}."
+            if skipped > 0 {
+                message += " \(skipped) \(skipped == 1 ? "is" : "are") already there and stayed here."
+            }
+            showToast(message: message, style: moved > 0 ? .success : .error)
         } catch {
             showToast(message: "Failed to move points.", style: .error)
         }
+    }
+
+    /// An entry as the PointMap's save (and a move) writes it.
+    private func pointMapAttachmentDraft(_ entry: PointMapEntryDraft) -> AppDatabase.PointMapAttachmentDraft {
+        AppDatabase.PointMapAttachmentDraft(
+            pointID: entry.pointID,
+            forwardEnabled: entry.settings.forwardEnabled,
+            reverseEnabled: entry.settings.reverseEnabled,
+            forwardPriority: entry.settings.forwardPriority,
+            reversePriority: entry.settings.reversePriority
+        )
     }
 
     // MARK: - BoundaryMap editor
@@ -3016,7 +2968,7 @@ struct InstanceEditorWindowView: View {
         // bindings).
         focusController.endEditing()
         // A new load supersedes any parked Edit Point request.
-        pendingAutoEditPointRef = nil
+        pendingAutoEditPointID = nil
         // No baseline while the draft is being repointed (loadInitialData
         // takes the new one once the load and the type flags are done).
         editBaseline = nil
@@ -3047,9 +2999,8 @@ struct InstanceEditorWindowView: View {
                 // one of its points, which is then selected and opened.
                 pointMapListSelection = []
                 pointMapListScrollRequest = nil
-                if let autoEditAttachmentID = requestedAutoEditAttachmentID,
-                   pointMap.points.contains(where: { $0.id == autoEditAttachmentID }) {
-                    selectRequestedPoint(autoEditAttachmentID)
+                if let autoEditAttachmentID = requestedAutoEditAttachmentID {
+                    selectRequestedPoint(attachmentID: autoEditAttachmentID)
                 }
                 return
             }
@@ -3229,18 +3180,10 @@ struct InstanceEditorWindowView: View {
         let region = draft.pointMapCurrentRegion
         let latDelta = max(region.span.latitudeDelta, 0.0001)
         let zoom = log2(360.0 / latDelta)
-        let drafts = draft.pointMapNewPoints.map { entry in
-            AppDatabase.PointMapPointDraft(
-                name: entry.name,
-                latitude: entry.latitude,
-                longitude: entry.longitude,
-                forwardEnabled: entry.forwardEnabled,
-                reverseEnabled: entry.reverseEnabled,
-                hint: entry.hint,
-                forwardPriority: entry.forwardPriority,
-                reversePriority: entry.reversePriority
-            )
-        }
+        // Which library points the PointMap has, in list order, each with this
+        // PointMap's query settings. The points' own fields were written when
+        // they were edited.
+        let drafts = draft.pointMapEntries.map(pointMapAttachmentDraft)
 
         let boundaryIDs = Array(draft.boundaryPickerState.selectedIDs)
         do {
@@ -3290,8 +3233,11 @@ struct InstanceEditorWindowView: View {
                     defaultZoom: saveZoom,
                     showAllPointsInQuestion: draft.pointMapShowAllPointsInQuestion,
                     pointSize: draft.pointMapPointSize,
-                    existingPoints: draft.pointMapExistingPoints,
-                    newPoints: drafts,
+                    points: drafts,
+                    // Only what was removed here is detached: a point attached
+                    // from elsewhere while this window was open is not this
+                    // save's to drop.
+                    removedPointIDs: Set(draft.pointMapRemovedEntries.keys),
                     boundaryIDs: boundaryIDs
                 )
                 try saveDraftPriorities(instanceID: loadedInstanceID)

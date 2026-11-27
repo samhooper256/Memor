@@ -247,19 +247,28 @@ extension AppDatabase {
     /// Finds or creates the attachment of a point to a PointMap instance and
     /// returns its id — nil when the point no longer exists. An existing
     /// attachment (and its queries' progress) is left as it is.
+    ///
+    /// Looks before it inserts, rather than INSERT OR IGNORE: the table is
+    /// AUTOINCREMENT, and an insert that a constraint turns away still uses
+    /// up an id — one per point on every save of a PointMap, which would walk
+    /// the attachment ids up into the point ids' range.
     static func ensurePointAttachment(db: Database, instanceID: Int64, pointID: Int64) throws -> Int64? {
+        if let existing = try Int64.fetchOne(
+            db,
+            sql: "SELECT id FROM pointmap_attachment WHERE instance_id = ? AND point_id = ?",
+            arguments: [instanceID, pointID]
+        ) {
+            return existing
+        }
+        // Inserts nothing (and takes no id) when the point is gone.
         try db.execute(
             sql: """
-                INSERT OR IGNORE INTO pointmap_attachment (instance_id, point_id)
+                INSERT INTO pointmap_attachment (instance_id, point_id)
                 SELECT ?, id FROM point WHERE id = ?
                 """,
             arguments: [instanceID, pointID]
         )
-        return try Int64.fetchOne(
-            db,
-            sql: "SELECT id FROM pointmap_attachment WHERE instance_id = ? AND point_id = ?",
-            arguments: [instanceID, pointID]
-        )
+        return db.changesCount > 0 ? db.lastInsertedRowID : nil
     }
 
     /// Adds existing points to a PointMap instance at once, each with its

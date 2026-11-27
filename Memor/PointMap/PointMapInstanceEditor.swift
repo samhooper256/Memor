@@ -11,18 +11,28 @@ import AppKit
 import Combine
 import SwiftUI
 
-struct PointMapPointDraftEntry: Identifiable, Hashable {
-    let localID: UUID
-    var name: String
-    var latitude: Double
-    var longitude: Double
-    var forwardEnabled: Bool = true
-    var reverseEnabled: Bool = false
-    var hint: String = ""
-    var forwardPriority: Int = QUERY_PRIORITY_DEFAULT
-    var reversePriority: Int = QUERY_PRIORITY_DEFAULT
+/// One point of the PointMap being edited. Every entry is an existing library
+/// point from the moment it is in the list (a new point is created in the
+/// library when its form is submitted), so the library point's id is the
+/// entry's identity — a PointMap shows a point at most once — and the type of
+/// the Points list's selection.
+struct PointMapEntryDraft: Identifiable, Hashable {
+    let pointID: Int64
+    /// This PointMap's saved attachment of the point; nil until the PointMap
+    /// is saved with the point in it.
+    var attachmentID: Int64?
+    /// Display copy of the point, kept in step with the library. Point edits
+    /// are written when they are made, so this is never part of what the
+    /// PointMap's save writes (and never an unsaved change).
+    var point: PointProperties
+    /// This PointMap's query settings for the point — draft state, written
+    /// by the PointMap's save.
+    var settings = PointQuerySettings()
+    /// The saved queries' intervals; nil without a saved attachment.
+    var forwardInterval: Int64?
+    var reverseInterval: Int64?
 
-    var id: UUID { localID }
+    var id: Int64 { pointID }
 }
 
 /// One PointMap's query settings for a point: which directions are enabled
@@ -55,6 +65,9 @@ struct PointFormRequest {
     var reverseInterval: Int64?
     var onResetForward: (() -> Void)?
     var onResetReverse: (() -> Void)?
+    /// Titles of the OTHER PointMaps showing this point: an edit to the point
+    /// reaches them too, and the form says so.
+    var alsoInPointMaps: [String] = []
 }
 
 /// What the point form hands back: the validated point, and the query
@@ -72,18 +85,6 @@ enum PointMapSortMode: Hashable, CaseIterable {
         switch self {
         case .creation: return "Creation order"
         case .alphabetical: return "A–Z"
-        }
-    }
-}
-
-enum PointMapEntryRef: Hashable, Identifiable {
-    case existing(Int64)
-    case new(UUID)
-
-    var id: String {
-        switch self {
-        case .existing(let id): return "e:\(id)"
-        case .new(let localID): return "n:\(localID.uuidString)"
         }
     }
 }
@@ -617,7 +618,19 @@ private struct AddPointPopupView: View {
                     .frame(height: 22)
             }
 
+            if !state.request.alsoInPointMaps.isEmpty {
+                // The fields above belong to the point, not to this PointMap.
+                Text("Also in \(state.request.alsoInPointMaps.joined(separator: ", ")). Changes to the point apply there too.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if state.showsQuerySettings {
+                Divider()
+                Text("In this PointMap")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 queryRow(
                     label: "Forward",
                     isOn: $state.forwardEnabled,

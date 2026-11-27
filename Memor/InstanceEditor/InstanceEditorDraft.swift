@@ -79,19 +79,6 @@ struct PersonOfficeDraftEntry: Identifiable, Hashable {
 /// or panning a map never reads as an unsaved change. **A new save input
 /// belongs here too**, or closing will silently drop edits to it.
 struct InstanceEditorSaveState: Equatable {
-    /// A saved PointMap point as the save writes it (no SRS intervals).
-    struct ExistingPoint: Equatable {
-        let id: Int64
-        let name: String
-        let latitude: Double
-        let longitude: Double
-        let forwardEnabled: Bool
-        let reverseEnabled: Bool
-        let forwardPriority: Int
-        let reversePriority: Int
-        let hint: String
-    }
-
     /// A BoundaryMap attachment's directions as the save writes them. `id`
     /// is the attachment row for a saved one, the boundary for a new one;
     /// the display name is left out.
@@ -112,8 +99,12 @@ struct InstanceEditorSaveState: Equatable {
         var appliesCurrentViewport = false
         var showAllPointsInQuestion = true
         var pointSize: PointMapPointSize = .medium
-        var existingPoints: [ExistingPoint] = []
-        var newPoints: [PointMapPointDraftEntry] = []
+        /// Which library points the PointMap has, by point id, each with this
+        /// PointMap's query settings for it — all the save writes about its
+        /// points. A point's own name, hint and coordinates are written when
+        /// they are edited and are not here (so editing one is never an
+        /// unsaved change), and neither is the list's order.
+        var points: [Int64: PointQuerySettings] = [:]
         var boundaryIDs: Set<Int64> = []
     }
 
@@ -301,8 +292,13 @@ final class InstanceEditorDraft: ObservableObject, Identifiable {
         center: CLLocationCoordinate2D(latitude: 0, longitude: 0),
         span: MKCoordinateSpan(latitudeDelta: 90, longitudeDelta: 90)
     )
-    @Published var pointMapExistingPoints: [PointMapPoint] = []
-    @Published var pointMapNewPoints: [PointMapPointDraftEntry] = []
+    /// The PointMap's points, in list ("creation") order: the saved ones by
+    /// attachment, then the ones added since.
+    @Published var pointMapEntries: [PointMapEntryDraft] = []
+    /// Saved points removed in this editing session, by point id: the save
+    /// detaches exactly these, and adding one back restores its entry — its
+    /// attachment, and so its queries' progress, were never touched.
+    @Published var pointMapRemovedEntries: [Int64: PointMapEntryDraft] = [:]
     @Published var pointMapSortMode: PointMapSortMode = .creation
     @Published var pointMapExplicitLat: String = ""
     @Published var pointMapExplicitLng: String = ""
@@ -376,20 +372,10 @@ final class InstanceEditorDraft: ObservableObject, Identifiable {
                 appliesCurrentViewport: pointMapApplyCurrentViewport,
                 showAllPointsInQuestion: pointMapShowAllPointsInQuestion,
                 pointSize: pointMapPointSize,
-                existingPoints: pointMapExistingPoints.map { point in
-                    InstanceEditorSaveState.ExistingPoint(
-                        id: point.id,
-                        name: point.name,
-                        latitude: point.latitude,
-                        longitude: point.longitude,
-                        forwardEnabled: point.forwardEnabled,
-                        reverseEnabled: point.reverseEnabled,
-                        forwardPriority: point.forwardPriority,
-                        reversePriority: point.reversePriority,
-                        hint: point.hint
-                    )
-                },
-                newPoints: pointMapNewPoints,
+                points: Dictionary(
+                    pointMapEntries.map { ($0.pointID, $0.settings) },
+                    uniquingKeysWith: { _, last in last }
+                ),
                 boundaryIDs: boundaryPickerState.selectedIDs
             )
             return state
@@ -452,7 +438,10 @@ final class InstanceEditorDraft: ObservableObject, Identifiable {
     /// dirtiness).
     var isDirty: Bool {
         if selectedTypeIsPointMap {
-            return !pointMapNewPoints.isEmpty
+            // Add mode only: every point in the list is one closing the tab
+            // would drop from the PointMap being drafted. (The points
+            // themselves are in the library already and would stay.)
+            return !pointMapEntries.isEmpty
         }
         if selectedTypeIsBoundaryMap {
             return !boundaryMapNewAttachments.isEmpty

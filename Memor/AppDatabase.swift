@@ -3822,6 +3822,9 @@ struct AppDatabase {
 
     // MARK: - PointMap
 
+    /// A point that doesn't exist yet, to be created in the library AND
+    /// attached to a PointMap instance in one step (the MCP tools that take a
+    /// new point's fields).
     struct PointMapPointDraft: Hashable {
         var name: String
         var latitude: Double
@@ -3829,6 +3832,16 @@ struct AppDatabase {
         var forwardEnabled: Bool = true
         var reverseEnabled: Bool = false
         var hint: String = ""
+        var forwardPriority: Int = QUERY_PRIORITY_DEFAULT
+        var reversePriority: Int = QUERY_PRIORITY_DEFAULT
+    }
+
+    /// One point of a PointMap instance as the instance's save writes it: an
+    /// existing library point, and this PointMap's query settings for it.
+    struct PointMapAttachmentDraft: Hashable {
+        var pointID: Int64
+        var forwardEnabled: Bool = true
+        var reverseEnabled: Bool = false
         var forwardPriority: Int = QUERY_PRIORITY_DEFAULT
         var reversePriority: Int = QUERY_PRIORITY_DEFAULT
     }
@@ -3862,7 +3875,8 @@ struct AppDatabase {
         defaultZoom: Double,
         showAllPointsInQuestion: Bool,
         pointSize: PointMapPointSize,
-        points: [PointMapPointDraft],
+        points: [PointMapAttachmentDraft],
+        newPoints: [PointMapPointDraft] = [],
         boundaryIDs: [Int64]
     ) throws -> Int64 {
         try dbQueue.write { db in
@@ -3885,18 +3899,62 @@ struct AppDatabase {
                 arguments: [instanceID, title, description, defaultCenterLat, defaultCenterLng, defaultZoom, showAllPointsInQuestion ? 1 : 0, pointSize.rawValue]
             )
 
-            for point in points {
+            // Existing library points first, in the order given (attachment ids
+            // follow it, and "creation order" in the editor is by attachment
+            // id), then any points created along with the instance.
+            try Self.applyPointAttachments(db: db, instanceID: instanceID, points: points)
+            for point in newPoints {
                 let attachmentID = try Self.insertNewPointAttachment(
                     db: db, instanceID: instanceID,
                     name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
                 )
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
+                try Self.setPointAttachmentQueries(
+                    db: db, attachmentID: attachmentID,
+                    forwardEnabled: point.forwardEnabled, reverseEnabled: point.reverseEnabled,
+                    forwardPriority: point.forwardPriority, reversePriority: point.reversePriority
+                )
             }
 
             try Self.setBoundaries(db: db, instanceID: instanceID, boundaryIDs: boundaryIDs)
 
             return instanceID
+        }
+    }
+
+    /// Makes one attachment's two directional queries match: enabling a
+    /// direction inserts its query row (an existing row keeps its progress),
+    /// disabling deletes it — and that direction's progress with it. A nil
+    /// priority leaves a kept row's stored priority alone.
+    private static func setPointAttachmentQueries(
+        db: Database,
+        attachmentID: Int64,
+        forwardEnabled: Bool,
+        reverseEnabled: Bool,
+        forwardPriority: Int?,
+        reversePriority: Int?
+    ) throws {
+        try setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: forwardEnabled, priority: forwardPriority)
+        try setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: reverseEnabled, priority: reversePriority)
+    }
+
+    /// Attaches the listed library points to a PointMap instance (a point it
+    /// already has keeps its attachment, and so its queries' progress) and
+    /// writes each one's query settings. A point that no longer exists — it
+    /// was deleted while a draft still listed it — is skipped.
+    private static func applyPointAttachments(
+        db: Database,
+        instanceID: Int64,
+        points: [PointMapAttachmentDraft]
+    ) throws {
+        for point in points {
+            guard let attachmentID = try ensurePointAttachment(db: db, instanceID: instanceID, pointID: point.pointID) else {
+                continue
+            }
+            try setPointAttachmentQueries(
+                db: db, attachmentID: attachmentID,
+                forwardEnabled: point.forwardEnabled, reverseEnabled: point.reverseEnabled,
+                forwardPriority: point.forwardPriority, reversePriority: point.reversePriority
+            )
         }
     }
 
@@ -3923,24 +3981,6 @@ struct AppDatabase {
         return db.lastInsertedRowID
     }
 
-    /// Writes the shared properties of the point behind an attachment.
-    private static func updatePoint(
-        db: Database,
-        attachmentID: Int64,
-        name: String,
-        hint: String,
-        latitude: Double,
-        longitude: Double
-    ) throws {
-        try db.execute(
-            sql: """
-                UPDATE point
-                SET name = ?, hint = ?, latitude = ?, longitude = ?
-                WHERE id = (SELECT point_id FROM pointmap_attachment WHERE id = ?)
-                """,
-            arguments: [name, hint, latitude, longitude, attachmentID]
-        )
-    }
 
     // Adds a single point (query) to an existing PointMap instance. Returns the
     // new point's id. Throws if `instanceID` is not a PointMap instance.
@@ -3982,8 +4022,8 @@ struct AppDatabase {
         defaultZoom: Double,
         showAllPointsInQuestion: Bool,
         pointSize: PointMapPointSize,
-        existingPoints: [PointMapPoint],
-        newPoints: [PointMapPointDraft],
+        points: [PointMapAttachmentDraft],
+        removedPointIDs: Set<Int64>,
         boundaryIDs: [Int64]
     ) throws {
         try dbQueue.write { db in
@@ -4002,47 +4042,74 @@ struct AppDatabase {
                 arguments: [title, description, defaultCenterLat, defaultCenterLng, defaultZoom, showAllPointsInQuestion ? 1 : 0, pointSize.rawValue, instanceID]
             )
 
-            let existingIDs = Set(existingPoints.map(\.id))
-            let currentIDs = try Set(Int64.fetchAll(
-                db,
-                sql: "SELECT id FROM pointmap_attachment WHERE instance_id = ?",
-                arguments: [instanceID]
-            ))
-
-            // Detach removed points: the attachment and its queries go, the
-            // point itself stays in the library.
-            let removedIDs = currentIDs.subtracting(existingIDs)
-            for removedID in removedIDs {
+            // Detach only the points the caller says were removed — never
+            // "every point not listed": a point attached from elsewhere while
+            // an editor held this instance (Manage Points, an MCP tool) must
+            // survive that editor's save. The attachment and its queries go;
+            // the point itself stays in the library. A point both removed and
+            // listed is being kept.
+            let listedPointIDs = Set(points.map(\.pointID))
+            for pointID in removedPointIDs.subtracting(listedPointIDs) {
                 try db.execute(
-                    sql: "DELETE FROM pointmap_attachment WHERE id = ?",
-                    arguments: [removedID]
+                    sql: "DELETE FROM pointmap_attachment WHERE instance_id = ? AND point_id = ?",
+                    arguments: [instanceID, pointID]
                 )
             }
 
-            // Update existing points (name/lat/lng may have changed in the editor),
-            // then reconcile their queries: enabling a direction inserts its query
-            // row, disabling deletes it (discarding that direction's SRS progress);
-            // a direction left enabled keeps its progress.
-            for point in existingPoints {
-                try Self.updatePoint(
-                    db: db, attachmentID: point.id,
-                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
-                )
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: point.id, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: point.id, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
-            }
-
-            // Insert brand-new points
-            for point in newPoints {
-                let attachmentID = try Self.insertNewPointAttachment(
-                    db: db, instanceID: instanceID,
-                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
-                )
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
-            }
+            // Attach what is new and write every listed point's query
+            // settings. The points' own properties are not this save's
+            // business: they are written when they are edited.
+            try Self.applyPointAttachments(db: db, instanceID: instanceID, points: points)
 
             try Self.setBoundaries(db: db, instanceID: instanceID, boundaryIDs: boundaryIDs)
+        }
+    }
+
+    /// Edits one point of a PointMap instance, addressed by its attachment:
+    /// the point's shared properties when given (they change on every PointMap
+    /// showing the point) and this PointMap's directions when given. Throws
+    /// when the attachment isn't one of the instance's.
+    func updatePointMapPoint(
+        instanceID: Int64,
+        attachmentID: Int64,
+        properties: PointProperties?,
+        forwardEnabled: Bool?,
+        reverseEnabled: Bool?
+    ) throws {
+        let validated = try properties.map(Self.validatedPointProperties)
+        try dbQueue.write { db in
+            guard let pointID = try Int64.fetchOne(
+                db,
+                sql: "SELECT point_id FROM pointmap_attachment WHERE id = ? AND instance_id = ?",
+                arguments: [attachmentID, instanceID]
+            ) else {
+                throw DatabaseError(message: "No point with attachment id \(attachmentID) on PointMap instance \(instanceID).")
+            }
+            if let validated {
+                try Self.updatePoint(db: db, id: pointID, validated)
+            }
+            if let forwardEnabled {
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: forwardEnabled)
+            }
+            if let reverseEnabled {
+                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: reverseEnabled)
+            }
+        }
+    }
+
+    /// Removes one point from a PointMap instance, addressed by its
+    /// attachment: the attachment and its queries (with their progress) go,
+    /// the point stays in the library. Throws when the attachment isn't one of
+    /// the instance's.
+    func detachPointMapPoint(instanceID: Int64, attachmentID: Int64) throws {
+        try dbQueue.write { db in
+            try db.execute(
+                sql: "DELETE FROM pointmap_attachment WHERE id = ? AND instance_id = ?",
+                arguments: [attachmentID, instanceID]
+            )
+            guard db.changesCount > 0 else {
+                throw DatabaseError(message: "No point with attachment id \(attachmentID) on PointMap instance \(instanceID).")
+            }
         }
     }
 
@@ -4145,50 +4212,62 @@ struct AppDatabase {
         }
     }
 
-    // Moves points to another PointMap instance. Existing points' attachments are
-    // re-parented in place — their pointmap_query rows follow via attachment_id, so
-    // per-query SRS state (interval, last_answered_timestamp, query_state) is preserved — with
-    // the caller's drafted name/hint/coordinates and enabled directions applied,
-    // exactly what saving the source editor would have written. New (unsaved)
-    // draft points are inserted directly into the target. One transaction;
-    // throws if the target isn't a PointMap instance.
+    // Moves points from one PointMap instance to another, with the caller's
+    // drafted query settings applied — what saving the source editor would have
+    // written. A point the source has saved is moved by re-parenting its
+    // ATTACHMENT, so its pointmap_query rows (interval, last_answered_timestamp,
+    // query_state) come along; a point the source hasn't saved yet is simply
+    // attached to the target. A point the target already has is left where it
+    // is and reported as skipped — the target's own queries for it are not
+    // overwritten. One transaction; throws if the target isn't a PointMap
+    // instance.
     func movePointMapPoints(
-        existingPoints: [PointMapPoint],
-        newPoints: [PointMapPointDraft],
-        toInstanceID: Int64
-    ) throws {
-        guard !existingPoints.isEmpty || !newPoints.isEmpty else { return }
-        try dbQueue.write { db in
+        _ points: [PointMapAttachmentDraft],
+        from sourceInstanceID: Int64,
+        to targetInstanceID: Int64
+    ) throws -> (movedPointIDs: [Int64], skippedPointIDs: [Int64]) {
+        guard !points.isEmpty else { return ([], []) }
+        return try dbQueue.write { db in
             let isPointMapInstance = try Int.fetchOne(
                 db,
                 sql: "SELECT 1 FROM pointmap_instance WHERE instance_id = ?",
-                arguments: [toInstanceID]
+                arguments: [targetInstanceID]
             ) != nil
             guard isPointMapInstance else {
-                throw DatabaseError(message: "No PointMap instance with id \(toInstanceID).")
+                throw DatabaseError(message: "No PointMap instance with id \(targetInstanceID).")
             }
 
-            for point in existingPoints {
+            var movedPointIDs: [Int64] = []
+            var skippedPointIDs: [Int64] = []
+            for point in points {
+                let targetHasPoint = try Int.fetchOne(
+                    db,
+                    sql: "SELECT 1 FROM pointmap_attachment WHERE instance_id = ? AND point_id = ?",
+                    arguments: [targetInstanceID, point.pointID]
+                ) != nil
+                if targetHasPoint {
+                    skippedPointIDs.append(point.pointID)
+                    continue
+                }
                 try db.execute(
-                    sql: "UPDATE pointmap_attachment SET instance_id = ? WHERE id = ?",
-                    arguments: [toInstanceID, point.id]
+                    sql: "UPDATE pointmap_attachment SET instance_id = ? WHERE instance_id = ? AND point_id = ?",
+                    arguments: [targetInstanceID, sourceInstanceID, point.pointID]
                 )
-                try Self.updatePoint(
-                    db: db, attachmentID: point.id,
-                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
+                // Finds the attachment just re-parented, or makes one for a
+                // point the source never saved.
+                guard let attachmentID = try Self.ensurePointAttachment(
+                    db: db, instanceID: targetInstanceID, pointID: point.pointID
+                ) else {
+                    continue
+                }
+                try Self.setPointAttachmentQueries(
+                    db: db, attachmentID: attachmentID,
+                    forwardEnabled: point.forwardEnabled, reverseEnabled: point.reverseEnabled,
+                    forwardPriority: point.forwardPriority, reversePriority: point.reversePriority
                 )
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: point.id, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: point.id, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
+                movedPointIDs.append(point.pointID)
             }
-
-            for point in newPoints {
-                let attachmentID = try Self.insertNewPointAttachment(
-                    db: db, instanceID: toInstanceID,
-                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
-                )
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: point.forwardEnabled, priority: point.forwardPriority)
-                try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: point.reverseEnabled, priority: point.reversePriority)
-            }
+            return (movedPointIDs, skippedPointIDs)
         }
     }
 

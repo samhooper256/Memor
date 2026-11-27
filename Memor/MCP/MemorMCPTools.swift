@@ -1398,7 +1398,10 @@ enum MemorMCPTools {
             defaultZoom: defaultZoom,
             showAllPointsInQuestion: showAllPointsInQuestion,
             pointSize: pointSize,
-            points: drafts,
+            points: [],
+            // Each item is a new point: created in the library and attached
+            // to the instance in the same transaction.
+            newPoints: drafts,
             boundaryIDs: boundaryIDs
         )
         postDatabaseChange()
@@ -1435,8 +1438,10 @@ enum MemorMCPTools {
             defaultZoom: defaultZoom ?? current.instance.defaultZoom,
             showAllPointsInQuestion: showAllPointsInQuestion ?? current.instance.showAllPointsInQuestion,
             pointSize: pointSize ?? current.instance.pointSize,
-            existingPoints: current.points,
-            newPoints: [],
+            // The instance's points are not this tool's business: nothing
+            // listed, nothing removed.
+            points: [],
+            removedPointIDs: [],
             boundaryIDs: boundaryIDs ?? current.boundaryIDs
         )
         postDatabaseChange()
@@ -1484,42 +1489,35 @@ enum MemorMCPTools {
         guard let current = try appDatabase.fetchPointMapInstance(instanceID: instanceID) else {
             throw MemorMCPToolError(message: "No PointMap instance with id \(instanceID).")
         }
-        guard let index = current.points.firstIndex(where: { $0.id == pointID }) else {
+        // `pointID` is the point's id within this PointMap — its attachment.
+        guard let old = current.points.first(where: { $0.id == pointID }) else {
             throw MemorMCPToolError(message: "No point with id \(pointID) on PointMap instance \(instanceID).")
         }
-        var points = current.points
-        let old = points[index]
-        let newLatitude = latitude ?? old.latitude
-        let newLongitude = longitude ?? old.longitude
-        try validateCoordinates(latitude: newLatitude, longitude: newLongitude)
-        points[index] = PointMapPoint(
-            id: old.id,
-            instanceID: old.instanceID,
-            pointID: old.pointID,
-            name: name ?? old.name,
-            latitude: newLatitude,
-            longitude: newLongitude,
-            forwardEnabled: forwardEnabled ?? old.forwardEnabled,
-            reverseEnabled: reverseEnabled ?? old.reverseEnabled,
-            forwardInterval: old.forwardInterval,
-            reverseInterval: old.reverseInterval,
-            forwardPriority: old.forwardPriority,
-            reversePriority: old.reversePriority,
-            hint: hint ?? old.hint
-        )
-        try appDatabase.updatePointMapInstance(
-            instanceID: instanceID,
-            title: current.instance.title,
-            description: current.instance.description,
-            defaultCenterLat: current.instance.defaultCenterLat,
-            defaultCenterLng: current.instance.defaultCenterLng,
-            defaultZoom: current.instance.defaultZoom,
-            showAllPointsInQuestion: current.instance.showAllPointsInQuestion,
-            pointSize: current.instance.pointSize,
-            existingPoints: points,
-            newPoints: [],
-            boundaryIDs: current.boundaryIDs
-        )
+        // Only the given fields change; the rest of the point is re-read so a
+        // field this tool doesn't take (description, source) is kept.
+        var properties: PointProperties?
+        if name != nil || latitude != nil || longitude != nil || hint != nil {
+            guard var merged = try appDatabase.fetchPoints(ids: [old.pointID])[old.pointID]?.properties else {
+                throw MemorMCPToolError(message: "No point with id \(pointID) on PointMap instance \(instanceID).")
+            }
+            if let name { merged.name = name }
+            if let latitude { merged.latitude = latitude }
+            if let longitude { merged.longitude = longitude }
+            if let hint { merged.hint = hint }
+            try validateCoordinates(latitude: merged.latitude, longitude: merged.longitude)
+            properties = merged
+        }
+        do {
+            try appDatabase.updatePointMapPoint(
+                instanceID: instanceID,
+                attachmentID: pointID,
+                properties: properties,
+                forwardEnabled: forwardEnabled,
+                reverseEnabled: reverseEnabled
+            )
+        } catch let error as AppDatabase.PointValidationError {
+            throw MemorMCPToolError(message: error.message)
+        }
         postDatabaseChange()
         return OkDTO()
     }
@@ -1535,19 +1533,9 @@ enum MemorMCPTools {
         guard current.points.contains(where: { $0.id == pointID }) else {
             throw MemorMCPToolError(message: "No point with id \(pointID) on PointMap instance \(instanceID).")
         }
-        try appDatabase.updatePointMapInstance(
-            instanceID: instanceID,
-            title: current.instance.title,
-            description: current.instance.description,
-            defaultCenterLat: current.instance.defaultCenterLat,
-            defaultCenterLng: current.instance.defaultCenterLng,
-            defaultZoom: current.instance.defaultZoom,
-            showAllPointsInQuestion: current.instance.showAllPointsInQuestion,
-            pointSize: current.instance.pointSize,
-            existingPoints: current.points.filter { $0.id != pointID },
-            newPoints: [],
-            boundaryIDs: current.boundaryIDs
-        )
+        // The point leaves this PointMap (its queries here go, with their
+        // progress); the point itself stays in the library.
+        try appDatabase.detachPointMapPoint(instanceID: instanceID, attachmentID: pointID)
         postDatabaseChange()
         return OkDTO()
     }
@@ -3051,7 +3039,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "update_pointmap_point",
-                description: "Update a point on a PointMap instance: name, hint, coordinates, and/or which query directions are enabled. Omitted arguments keep their current values (pass hint as an empty string to clear it). The hint is shown in Study mode before the answer is revealed, on Forward queries only. WARNING: disabling a direction (forward_enabled/reverse_enabled = false) permanently deletes that direction's SRS progress; re-enabling starts it as new.",
+                description: "Update a point on a PointMap instance: name, hint, coordinates, and/or which query directions are enabled. Omitted arguments keep their current values (pass hint as an empty string to clear it). The hint is shown in Study mode before the answer is revealed, on Forward queries only. A point is shared: its name, hint and coordinates change on EVERY PointMap instance that shows it, while the query directions are this instance's alone. WARNING: disabling a direction (forward_enabled/reverse_enabled = false) permanently deletes that direction's SRS progress on this instance; re-enabling starts it as new.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3069,7 +3057,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "delete_pointmap_point",
-                description: "Delete a point from a PointMap instance, along with both of its queries and their SRS progress. Irreversible.",
+                description: "Remove a point from a PointMap instance, along with both of its queries on that instance and their SRS progress (irreversible). The point itself is not deleted: it stays in the point library, and on any other PointMap instance that shows it.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
