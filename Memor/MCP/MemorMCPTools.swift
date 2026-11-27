@@ -2028,7 +2028,7 @@ enum MemorMCPTools {
             guard let payload = query.pointMapPayload else {
                 throw MemorMCPToolError(message: "PointMap query payload missing.")
             }
-            let point = payload.points.first(where: { $0.id == payload.pointID })
+            let point = payload.points.first(where: { $0.id == payload.attachmentID })
             return RenderedQueryDTO(
                 kind: "pointmap",
                 instanceID: query.instanceID,

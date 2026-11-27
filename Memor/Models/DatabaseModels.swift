@@ -93,6 +93,9 @@ struct PointMapInstance: Hashable {
     var pointSize: PointMapPointSize = .medium
 }
 
+/// A point as one PointMap instance shows it. `id` is the ATTACHMENT id
+/// (`pointmap_attachment.id`) — "this point in this PointMap", the id links,
+/// study and query targets use — not the library point's own id.
 struct PointMapPoint: Identifiable, Hashable {
     let id: Int64
     let instanceID: Int64
@@ -336,7 +339,7 @@ struct MapElementSearchSection: Identifiable, Hashable {
 
 struct MapElementSearchResult: Identifiable, Hashable {
     let instanceID: Int64
-    let elementID: Int64       // pointID or attachmentID
+    let elementID: Int64       // the PointMap or BoundaryMap attachment id
     let displayValue: String   // instance title
     let elementName: String    // point/boundary name
     let kind: MapElementKind
@@ -353,7 +356,7 @@ enum QueryTargetKind: Hashable {
 
 // Identifies a single studyable query (a specific direction for map queries) so
 // it can be reset or disabled. `queryTypeID` is a query_type id for standard
-// queries, a point id for points, an attachment id for boundaries, or 0 for
+// queries, an attachment id for points and for boundaries, or 0 for
 // built-in Person queries (which are keyed by personKind plus the kind's
 // discriminator: personPartnershipID for childrenWith, personOfficeID for office).
 struct QueryTarget: Hashable {
@@ -444,7 +447,10 @@ enum StudyQueryKind: Hashable {
 }
 
 struct PointMapStudyPayload: Hashable {
-    let pointID: Int64
+    /// The queried point's ATTACHMENT in this PointMap (`pointmap_attachment.id`,
+    /// what `points[].id` holds too) — not the library point's id. 0 when a
+    /// preview highlights no point.
+    let attachmentID: Int64
     let pointName: String
     let instanceTitle: String
     let points: [PointMapPoint]

@@ -279,8 +279,8 @@ struct QueryPreviewWindowView: View {
     private func handleEdit() {
         // An Add-mode draft preview has no persisted instance to edit.
         guard let query, let instanceID = query.persistedInstanceID, !isEditInstanceWindowOpen() else { return }
-        let autoEditPointID: Int64? = query.kind == .pointMap ? query.pointMapPayload?.pointID : nil
-        editInstanceWindowState.requestOpen(instanceID: instanceID, autoEditPointID: autoEditPointID)
+        let autoEditAttachmentID: Int64? = query.kind == .pointMap ? query.pointMapPayload?.attachmentID : nil
+        editInstanceWindowState.requestOpen(instanceID: instanceID, autoEditAttachmentID: autoEditAttachmentID)
         openWindow(id: "edit-instance")
     }
 

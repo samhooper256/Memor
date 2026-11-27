@@ -273,12 +273,12 @@ struct StudyModeView: View {
                     },
                     onEditInstance: {
                         guard let currentQuery, isAnswerRevealed else { return }
-                        let autoEditPointID: Int64? = currentQuery.kind == .pointMap
-                            ? currentQuery.pointMapPayload?.pointID
+                        let autoEditAttachmentID: Int64? = currentQuery.kind == .pointMap
+                            ? currentQuery.pointMapPayload?.attachmentID
                             : nil
                         editInstanceWindowState.requestOpen(
                             instanceID: currentQuery.instanceID,
-                            autoEditPointID: autoEditPointID
+                            autoEditAttachmentID: autoEditAttachmentID
                         )
                         openWindow(id: "edit-instance")
                     },
@@ -706,9 +706,9 @@ struct StudyModeView: View {
             let originalQueryState
         ):
             do {
-                if previousQuery.kind == .pointMap, let pointID = previousQuery.pointMapPayload?.pointID {
+                if previousQuery.kind == .pointMap, let attachmentID = previousQuery.pointMapPayload?.attachmentID {
                     try appDatabase.revertPointMapStudyResponse(
-                        pointID: pointID,
+                        attachmentID: attachmentID,
                         originalInterval: originalInterval,
                         originalLastAnsweredTimestamp: originalLastAnsweredTimestamp,
                         originalQueryState: originalQueryState,
@@ -945,7 +945,7 @@ struct StudyModeView: View {
 
         let isPointMap = currentQuery.kind == .pointMap
         let isBoundaryMap = currentQuery.kind == .boundaryMap
-        let pointID = currentQuery.pointMapPayload?.pointID ?? 0
+        let pointAttachmentID = currentQuery.pointMapPayload?.attachmentID ?? 0
         let attachmentID = currentQuery.boundaryMapPayload?.attachmentID ?? 0
 
         let savedUndo = StudyUndoAction.responseRating(
@@ -969,7 +969,7 @@ struct StudyModeView: View {
             let outcome: StudyResponseOutcome
             if isPointMap {
                 outcome = try appDatabase.applyPointMapStudyResponse(
-                    pointID: pointID,
+                    attachmentID: pointAttachmentID,
                     rating: rating,
                     answeredAtTimestamp: answeredAtTimestamp,
                     overrideInterval: updatedInterval,

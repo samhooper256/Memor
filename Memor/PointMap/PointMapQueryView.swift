@@ -239,7 +239,7 @@ struct PointMapQueryView: View {
     // guess was made (e.g. revealed via the keyboard) or for forward queries.
     private var answerTextColor: Color {
         guard payload.isReverse, revealName, let clickedPointID else { return .primary }
-        return clickedPointID == payload.pointID ? .green : .red
+        return clickedPointID == payload.attachmentID ? .green : .red
     }
 
     // Reddish tint for the pre-reveal hint text on Forward point queries.
@@ -269,7 +269,7 @@ struct PointMapQueryView: View {
     // stack) is exactly the crash pattern PointMapMiniMap's comment describes.
     private var hasMiniMap: Bool {
         payload.showHighlight
-            && payload.points.contains { $0.id == payload.pointID }
+            && payload.points.contains { $0.id == payload.attachmentID }
     }
 
     // Forward queries show the inset throughout. On a reverse query the answer
@@ -330,7 +330,7 @@ struct PointMapQueryView: View {
                 if showsLocatorPulse,
                    let pulse = locatorPulse,
                    let answer = answerInfo,
-                   answer.pointID == payload.pointID {
+                   answer.pointID == payload.attachmentID {
                     PointLocatorPulseView(startDate: pulse.startDate, markerSize: answer.markerSize)
                         .position(x: answer.position.x, y: answer.position.y)
                         .clipped()
@@ -366,7 +366,7 @@ struct PointMapQueryView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .onChange(of: payload.pointID) { _, _ in
+            .onChange(of: payload.attachmentID) { _, _ in
                 hoverInfo = nil
                 answerInfo = nil
                 clickedPointID = nil
@@ -470,7 +470,7 @@ private struct PointLocatorPulseView: View {
 // is on the query point and the camera is fixed — no pan/zoom/clicks.
 //
 // The inset wraps a reused `MKMapView` (NSViewRepresentable) rather than a
-// SwiftUI `Map`. A SwiftUI `Map` with `.id(payload.pointID)` is torn down and
+// SwiftUI `Map`. A SwiftUI `Map` with `.id(payload.attachmentID)` is torn down and
 // rebuilt on every query advance, and its underlying VectorKit map engine leaks
 // Metal resources on teardown — over a long study session that climbs past
 // VectorKit's 50,000-resource prune threshold and crashes. Reusing one MKMapView
@@ -487,7 +487,7 @@ private struct PointMapMiniMap: View {
     var body: some View {
         // No query point to center on → render nothing (the gate in the parent
         // already guards this, but stay defensive).
-        if payload.points.contains(where: { $0.id == payload.pointID }) {
+        if payload.points.contains(where: { $0.id == payload.attachmentID }) {
             PointMapMiniMKMapView(payload: payload)
                 .frame(width: Self.side, height: Self.side)
                 .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
@@ -535,9 +535,9 @@ private struct PointMapMiniMKMapView: NSViewRepresentable {
         context.coordinator.normalDiameter = payload.pointSize.normalDiameter
         context.coordinator.highlightedDiameter = payload.pointSize.highlightedDiameter
 
-        if let queryPoint = payload.points.first(where: { $0.id == payload.pointID }) {
+        if let queryPoint = payload.points.first(where: { $0.id == payload.attachmentID }) {
             mapView.setRegion(region(centeredOn: queryPoint), animated: false)
-            context.coordinator.lastPointID = payload.pointID
+            context.coordinator.lastPointID = payload.attachmentID
         }
         applyAnnotations(to: mapView)
         return mapView
@@ -549,9 +549,9 @@ private struct PointMapMiniMKMapView: NSViewRepresentable {
         coordinator.normalDiameter = payload.pointSize.normalDiameter
         coordinator.highlightedDiameter = payload.pointSize.highlightedDiameter
 
-        if coordinator.lastPointID != payload.pointID {
-            coordinator.lastPointID = payload.pointID
-            if let queryPoint = payload.points.first(where: { $0.id == payload.pointID }) {
+        if coordinator.lastPointID != payload.attachmentID {
+            coordinator.lastPointID = payload.attachmentID
+            if let queryPoint = payload.points.first(where: { $0.id == payload.attachmentID }) {
                 mapView.setRegion(region(centeredOn: queryPoint), animated: false)
             }
         }
@@ -578,7 +578,7 @@ private struct PointMapMiniMKMapView: NSViewRepresentable {
         }
 
         for point in payload.points {
-            let isHighlighted = point.id == payload.pointID
+            let isHighlighted = point.id == payload.attachmentID
             let coord = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
             if let annotation = existingByID[point.id] {
                 if annotation.isHighlighted != isHighlighted {
@@ -644,12 +644,12 @@ private struct PointMapMKMapView: NSViewRepresentable {
             span: PointMapQueryView.span(forZoom: payload.defaultZoom)
         )
         mapView.setRegion(region, animated: false)
-        context.coordinator.lastPointID = payload.pointID
+        context.coordinator.lastPointID = payload.attachmentID
         context.coordinator.mapView = mapView
         context.coordinator.onHoverChange = onHoverChange
         context.coordinator.onAnswerSelected = onAnswerSelected
         context.coordinator.onAnswerPositionChange = onAnswerPositionChange
-        context.coordinator.answerPointID = payload.pointID
+        context.coordinator.answerPointID = payload.attachmentID
         context.coordinator.answerName = payload.pointName
         context.coordinator.tracksAnswerPosition = tracksAnswerPosition
         context.coordinator.normalDiameter = payload.pointSize.normalDiameter
@@ -678,14 +678,14 @@ private struct PointMapMKMapView: NSViewRepresentable {
         coordinator.onHoverChange = onHoverChange
         coordinator.onAnswerSelected = onAnswerSelected
         coordinator.onAnswerPositionChange = onAnswerPositionChange
-        coordinator.answerPointID = payload.pointID
+        coordinator.answerPointID = payload.attachmentID
         coordinator.answerName = payload.pointName
         coordinator.tracksAnswerPosition = tracksAnswerPosition
         coordinator.normalDiameter = payload.pointSize.normalDiameter
         coordinator.highlightedDiameter = payload.pointSize.highlightedDiameter
 
-        if coordinator.lastPointID != payload.pointID {
-            coordinator.lastPointID = payload.pointID
+        if coordinator.lastPointID != payload.attachmentID {
+            coordinator.lastPointID = payload.attachmentID
             let region = MKCoordinateRegion(
                 center: CLLocationCoordinate2D(
                     latitude: payload.defaultCenterLat,
@@ -708,7 +708,7 @@ private struct PointMapMKMapView: NSViewRepresentable {
     private var visiblePoints: [PointMapPoint] {
         // Reverse always shows every point so the user has candidates to click.
         if payload.showHighlight && !revealName && !payload.showAllPointsInQuestion && !payload.isReverse {
-            return payload.points.filter { $0.id == payload.pointID }
+            return payload.points.filter { $0.id == payload.attachmentID }
         }
         return payload.points
     }
@@ -730,7 +730,7 @@ private struct PointMapMKMapView: NSViewRepresentable {
 
         for point in visible {
             // In reverse, never pre-highlight the answer — only after reveal.
-            let isHighlighted = payload.showHighlight && point.id == payload.pointID && (!payload.isReverse || revealName)
+            let isHighlighted = payload.showHighlight && point.id == payload.attachmentID && (!payload.isReverse || revealName)
             let coord = CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
             if let annotation = existingByID[point.id] {
                 if annotation.isHighlighted != isHighlighted

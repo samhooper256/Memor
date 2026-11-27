@@ -27,15 +27,15 @@ extension AppDatabase {
                 return []
 
             case .pointMap:
-                let pointID = query.queryTypeID
+                let attachmentID = query.queryTypeID
                 let enabledDirections = Set(try Bool.fetchAll(
                     db,
                     sql: "SELECT is_reverse FROM pointmap_query WHERE attachment_id = ?",
-                    arguments: [pointID]
+                    arguments: [attachmentID]
                 ))
                 return [false, true].map { isReverse in
                     QueryTypeToggle(
-                        target: QueryTarget(instanceID: instanceID, queryTypeID: pointID, isReverse: isReverse, kind: .point),
+                        target: QueryTarget(instanceID: instanceID, queryTypeID: attachmentID, isReverse: isReverse, kind: .point),
                         name: isReverse ? "Reverse" : "Forward",
                         isEnabled: enabledDirections.contains(isReverse)
                     )

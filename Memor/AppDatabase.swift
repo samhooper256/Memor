@@ -1837,7 +1837,7 @@ struct AppDatabase {
             let pointWhere = pointConditions.sql.isEmpty ? "" : "\nWHERE \(pointConditions.sql)"
             struct PointRow: FetchableRecord, Decodable {
                 let instanceID: Int64
-                let pointID: Int64
+                let attachmentID: Int64
                 let pointName: String
                 let title: String
             }
@@ -1846,7 +1846,7 @@ struct AppDatabase {
                 sql: """
                     SELECT
                         pp.instance_id AS instanceID,
-                        pp.id AS pointID,
+                        pp.id AS attachmentID,
                         COALESCE(pp.name, '') AS pointName,
                         COALESCE(pi.title, '') AS title
                     FROM \(Self.pointMapElementFrom) AS pp
@@ -1865,7 +1865,7 @@ struct AppDatabase {
                         elements: pointRows.map {
                             MapElementSearchResult(
                                 instanceID: $0.instanceID,
-                                elementID: $0.pointID,
+                                elementID: $0.attachmentID,
                                 displayValue: $0.title,
                                 elementName: $0.pointName,
                                 kind: .point
@@ -1945,7 +1945,7 @@ struct AppDatabase {
 
         struct Row: FetchableRecord, Decodable {
             let instanceID: Int64
-            let pointID: Int64
+            let attachmentID: Int64
             let pointName: String
             let title: String
             let isReverse: Bool
@@ -1956,7 +1956,7 @@ struct AppDatabase {
             sql: """
                 SELECT
                     pp.instance_id AS instanceID,
-                    pp.id AS pointID,
+                    pp.id AS attachmentID,
                     COALESCE(pp.name, '') AS pointName,
                     COALESCE(pi.title, '') AS title,
                     pp.is_reverse AS isReverse
@@ -1971,7 +1971,7 @@ struct AppDatabase {
         return rows.map { row in
             QuerySearchResult(
                 instanceID: row.instanceID,
-                queryTypeID: row.pointID,
+                queryTypeID: row.attachmentID,
                 displayValue: row.title,
                 queryTypeName: row.pointName + (row.isReverse ? " (Reverse)" : " (Forward)"),
                 isReverse: row.isReverse
@@ -2868,7 +2868,7 @@ struct AppDatabase {
 
     func fetchQueryPreview(instanceID: Int64, queryTypeID: Int64) throws -> StudyQuery {
         try dbQueue.read { db in
-            if let pointMapPreview = try fetchPointMapQueryPreview(db: db, instanceID: instanceID, pointID: queryTypeID) {
+            if let pointMapPreview = try fetchPointMapQueryPreview(db: db, instanceID: instanceID, attachmentID: queryTypeID) {
                 return pointMapPreview
             }
             if let boundaryMapPreview = try fetchBoundaryMapQueryPreview(db: db, instanceID: instanceID, attachmentID: queryTypeID) {
@@ -2880,7 +2880,7 @@ struct AppDatabase {
 
     func fetchFirstQueryPreview(instanceID: Int64) throws -> StudyQuery {
         try dbQueue.read { db in
-            if let pointMapPreview = try fetchPointMapQueryPreview(db: db, instanceID: instanceID, pointID: nil) {
+            if let pointMapPreview = try fetchPointMapQueryPreview(db: db, instanceID: instanceID, attachmentID: nil) {
                 return pointMapPreview
             }
             if let boundaryMapPreview = try fetchBoundaryMapQueryPreview(db: db, instanceID: instanceID, attachmentID: nil) {
@@ -2911,7 +2911,7 @@ struct AppDatabase {
         }
     }
 
-    private func fetchPointMapQueryPreview(db: Database, instanceID: Int64, pointID: Int64?) throws -> StudyQuery? {
+    private func fetchPointMapQueryPreview(db: Database, instanceID: Int64, attachmentID: Int64?) throws -> StudyQuery? {
         struct PointMapInstanceRow: FetchableRecord, Decodable {
             let title: String
             let defaultCenterLat: Double
@@ -2962,15 +2962,15 @@ struct AppDatabase {
         let boundaries = try Self.fetchBoundaryGeometries(db: db, instanceID: instanceID)
 
         let highlightedPoint: PointMapPoint?
-        if let pointID {
-            guard let match = points.first(where: { $0.id == pointID }) else { return nil }
+        if let attachmentID {
+            guard let match = points.first(where: { $0.id == attachmentID }) else { return nil }
             highlightedPoint = match
         } else {
             highlightedPoint = nil
         }
 
         let payload = PointMapStudyPayload(
-            pointID: highlightedPoint?.id ?? 0,
+            attachmentID: highlightedPoint?.id ?? 0,
             pointName: highlightedPoint?.name ?? "",
             instanceTitle: instanceRow.title,
             points: points,
@@ -4224,7 +4224,7 @@ struct AppDatabase {
 
     @discardableResult
     func applyPointMapStudyResponse(
-        pointID: Int64,
+        attachmentID: Int64,
         rating: StudyResponseRating,
         answeredAtTimestamp: Int64,
         overrideInterval: Int64? = nil,
@@ -4235,7 +4235,7 @@ struct AppDatabase {
                 db: db,
                 table: "pointmap_query",
                 whereSQL: "attachment_id = ? AND is_reverse = ?",
-                whereArguments: [pointID, isReverse ? 1 : 0],
+                whereArguments: [attachmentID, isReverse ? 1 : 0],
                 notFoundMessage: "PointMap query not found.",
                 rating: rating,
                 answeredAtTimestamp: answeredAtTimestamp,
@@ -4245,7 +4245,7 @@ struct AppDatabase {
     }
 
     func revertPointMapStudyResponse(
-        pointID: Int64,
+        attachmentID: Int64,
         originalInterval: Int64,
         originalLastAnsweredTimestamp: Int64?,
         originalQueryState: QueryState,
@@ -4262,7 +4262,7 @@ struct AppDatabase {
                     originalQueryState.rawValue,
                     originalLastAnsweredTimestamp,
                     originalInterval,
-                    pointID,
+                    attachmentID,
                     isReverse ? 1 : 0
                 ]
             )
@@ -4274,12 +4274,12 @@ struct AppDatabase {
     // enabled direction, so the count reflects how many of the selected points have
     // that direction enabled. Used by the points list's "Reset Queries" submenu.
     @discardableResult
-    func resetPointMapPointDueDates(pointIDs: [Int64], isReverse: Bool) throws -> Int {
-        guard !pointIDs.isEmpty else { return 0 }
+    func resetPointMapAttachmentDueDates(attachmentIDs: [Int64], isReverse: Bool) throws -> Int {
+        guard !attachmentIDs.isEmpty else { return 0 }
         return try dbQueue.write { db in
-            let placeholders = pointIDs.map { _ in "?" }.joined(separator: ", ")
+            let placeholders = attachmentIDs.map { _ in "?" }.joined(separator: ", ")
             var arguments: [DatabaseValueConvertible] = [isReverse ? 1 : 0]
-            arguments.append(contentsOf: pointIDs)
+            arguments.append(contentsOf: attachmentIDs)
             try db.execute(
                 sql: """
                     UPDATE pointmap_query
@@ -4296,8 +4296,8 @@ struct AppDatabase {
 
     // Resets just one direction's SRS state for a single point (used by the point
     // edit popup's per-query reset buttons).
-    func resetPointMapPointDueDate(pointID: Int64, isReverse: Bool) throws {
-        try resetPointMapPointDueDates(pointIDs: [pointID], isReverse: isReverse)
+    func resetPointMapAttachmentDueDate(attachmentID: Int64, isReverse: Bool) throws {
+        try resetPointMapAttachmentDueDates(attachmentIDs: [attachmentID], isReverse: isReverse)
     }
 
     // MARK: - BoundaryMap
@@ -4318,7 +4318,7 @@ struct AppDatabase {
     // Resets one direction's SRS state across many attachments at once and
     // returns the number of query rows actually reset (a boundarymap_query row
     // exists only for an enabled direction). Mirrors
-    // resetPointMapPointDueDates(pointIDs:isReverse:) for the boundaries
+    // resetPointMapAttachmentDueDates(attachmentIDs:isReverse:) for the boundaries
     // list's "Reset Queries" submenu.
     @discardableResult
     func resetBoundaryMapAttachmentDueDates(attachmentIDs: [Int64], isReverse: Bool) throws -> Int {
@@ -5361,7 +5361,7 @@ struct AppDatabase {
     // MARK: - PointMap study/search helpers
 
     private struct PointMapStudyRow: FetchableRecord, Decodable {
-        let pointID: Int64
+        let attachmentID: Int64
         let instanceID: Int64
         let pointName: String
         let interval: Int64
@@ -5695,7 +5695,7 @@ struct AppDatabase {
             db,
             sql: """
                 SELECT
-                    pp.id AS pointID,
+                    pp.id AS attachmentID,
                     pp.instance_id AS instanceID,
                     pp.name AS pointName,
                     pp.interval AS interval,
@@ -5774,7 +5774,7 @@ struct AppDatabase {
 
         return rows.map { row in
             let payload = PointMapStudyPayload(
-                pointID: row.pointID,
+                attachmentID: row.attachmentID,
                 pointName: row.pointName,
                 instanceTitle: row.title,
                 points: pointsByInstanceID[row.instanceID] ?? [],
@@ -5784,12 +5784,12 @@ struct AppDatabase {
                 showAllPointsInQuestion: row.showAllPointsInQuestion,
                 boundaries: [],
                 isReverse: row.isReverse,
-                hint: pointsByInstanceID[row.instanceID]?.first { $0.id == row.pointID }?.hint ?? "",
+                hint: pointsByInstanceID[row.instanceID]?.first { $0.id == row.attachmentID }?.hint ?? "",
                 pointSize: row.pointSize
             )
             return StudyQuery(
                 instanceID: row.instanceID,
-                queryTypeID: row.pointID,
+                queryTypeID: row.attachmentID,
                 interval: row.interval,
                 maxInterval: nil,
                 lastAnsweredTimestamp: row.lastAnsweredTimestamp,

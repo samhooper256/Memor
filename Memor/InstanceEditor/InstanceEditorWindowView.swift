@@ -30,7 +30,7 @@ struct InstanceEditorWindowView: View {
     let mode: InstanceEditorMode
     @ObservedObject var draft: InstanceEditorDraft
     let requestedInstanceID: Int64?
-    var requestedAutoEditPointID: Int64? = nil
+    var requestedAutoEditAttachmentID: Int64? = nil
     let requestNonce: UUID
     // Add mode only: bumped each time the Add Instance window is opened, so the
     // field area scrolls back to the top (the editor view survives window reopen).
@@ -96,7 +96,7 @@ struct InstanceEditorWindowView: View {
     /// closed away — see hasUnsavedEdits.
     @State private var editBaseline: InstanceEditorSaveState?
     /// The point whose Edit Point popup an open request asked for
-    /// (`requestedAutoEditPointID`), parked until the window is key — see
+    /// (`requestedAutoEditAttachmentID`), parked until the window is key — see
     /// presentPendingAutoEditPointIfReady.
     @State private var pendingAutoEditPointRef: PointMapEntryRef?
     /// A Points-list row to scroll into view (the point an open request
@@ -271,9 +271,9 @@ struct InstanceEditorWindowView: View {
             if requestedInstanceID == draft.loadedInstanceID {
                 // Still honor a request for one of its points: select it and
                 // open its popup.
-                if let autoEditPointID = requestedAutoEditPointID,
-                   draft.pointMapExistingPoints.contains(where: { $0.id == autoEditPointID }) {
-                    selectRequestedPoint(autoEditPointID)
+                if let autoEditAttachmentID = requestedAutoEditAttachmentID,
+                   draft.pointMapExistingPoints.contains(where: { $0.id == autoEditAttachmentID }) {
+                    selectRequestedPoint(autoEditAttachmentID)
                 }
                 return
             }
@@ -1149,8 +1149,8 @@ struct InstanceEditorWindowView: View {
     /// of the Points list — which is also what highlights it on the map (red,
     /// with the magenta locator ring) — its row is scrolled into view, and
     /// its Edit Point popup is parked to open once the window is key.
-    private func selectRequestedPoint(_ pointID: Int64) {
-        let ref = PointMapEntryRef.existing(pointID)
+    private func selectRequestedPoint(_ attachmentID: Int64) {
+        let ref = PointMapEntryRef.existing(attachmentID)
         pointMapListSelection = [ref]
         pointMapListScrollRequest = PointMapListScrollRequest(rowID: ref.id)
         pendingAutoEditPointRef = ref
@@ -1178,13 +1178,13 @@ struct InstanceEditorWindowView: View {
                 initialReversePriority: point.reversePriority,
                 isEdit: true,
                 onResetForward: {
-                    try? appDatabase.resetPointMapPointDueDate(pointID: id, isReverse: false)
+                    try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: id, isReverse: false)
                     if let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) {
                         draft.pointMapExistingPoints[idx].forwardInterval = 0
                     }
                 },
                 onResetReverse: {
-                    try? appDatabase.resetPointMapPointDueDate(pointID: id, isReverse: true)
+                    try? appDatabase.resetPointMapAttachmentDueDate(attachmentID: id, isReverse: true)
                     if let idx = draft.pointMapExistingPoints.firstIndex(where: { $0.id == id }) {
                         draft.pointMapExistingPoints[idx].reverseInterval = 0
                     }
@@ -1388,10 +1388,10 @@ struct InstanceEditorWindowView: View {
     // Resets both directions' SRS state for a single point (the map right-click
     // "Reset all queries" item).
     private func resetAllPointMapEntryQueries(_ ref: PointMapEntryRef) {
-        guard case .existing(let pointID) = ref else { return }
+        guard case .existing(let attachmentID) = ref else { return }
         do {
-            let forward = try appDatabase.resetPointMapPointDueDates(pointIDs: [pointID], isReverse: false)
-            let reverse = try appDatabase.resetPointMapPointDueDates(pointIDs: [pointID], isReverse: true)
+            let forward = try appDatabase.resetPointMapAttachmentDueDates(attachmentIDs: [attachmentID], isReverse: false)
+            let reverse = try appDatabase.resetPointMapAttachmentDueDates(attachmentIDs: [attachmentID], isReverse: true)
             NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
             showToast(message: "Reset due dates for \(forward + reverse) queries", style: .success)
         } catch {
@@ -1403,13 +1403,13 @@ struct InstanceEditorWindowView: View {
     // (Edit mode only — new points have no persisted queries yet). Writes straight to
     // the DB and reports how many queries were actually reset via a green toast.
     private func resetPointMapEntriesDueDates(_ refs: Set<PointMapEntryRef>, isReverse: Bool) {
-        let pointIDs = refs.compactMap { ref -> Int64? in
+        let attachmentIDs = refs.compactMap { ref -> Int64? in
             if case .existing(let id) = ref { return id }
             return nil
         }
-        guard !pointIDs.isEmpty else { return }
+        guard !attachmentIDs.isEmpty else { return }
         do {
-            let count = try appDatabase.resetPointMapPointDueDates(pointIDs: pointIDs, isReverse: isReverse)
+            let count = try appDatabase.resetPointMapAttachmentDueDates(attachmentIDs: attachmentIDs, isReverse: isReverse)
             NotificationCenter.default.post(name: .memorDidChangeDatabase, object: nil)
             showToast(message: "Reset due dates for \(count) queries", style: .success)
         } catch {
@@ -3028,9 +3028,9 @@ struct InstanceEditorWindowView: View {
                 // one of its points, which is then selected and opened.
                 pointMapListSelection = []
                 pointMapListScrollRequest = nil
-                if let autoEditPointID = requestedAutoEditPointID,
-                   pointMap.points.contains(where: { $0.id == autoEditPointID }) {
-                    selectRequestedPoint(autoEditPointID)
+                if let autoEditAttachmentID = requestedAutoEditAttachmentID,
+                   pointMap.points.contains(where: { $0.id == autoEditAttachmentID }) {
+                    selectRequestedPoint(autoEditAttachmentID)
                 }
                 return
             }

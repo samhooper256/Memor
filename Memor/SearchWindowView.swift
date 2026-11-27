@@ -1241,7 +1241,7 @@ struct SearchWindowView: View {
     private func openMapElementEditor(_ element: MapElementSearchResult) {
         switch element.kind {
         case .point:
-            editInstanceWindowState.requestOpen(instanceID: element.instanceID, autoEditPointID: element.elementID)
+            editInstanceWindowState.requestOpen(instanceID: element.instanceID, autoEditAttachmentID: element.elementID)
         case .boundary:
             editInstanceWindowState.requestOpen(instanceID: element.instanceID)
         }
