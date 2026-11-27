@@ -44,6 +44,150 @@ struct PointQuerySettings: Hashable {
     var reversePriority = QUERY_PRIORITY_DEFAULT
 }
 
+extension PointQuerySettings {
+    /// A saved attachment's settings, as the instance fetch reports them.
+    init(_ attached: PointMapPoint) {
+        self.init(
+            forwardEnabled: attached.forwardEnabled,
+            reverseEnabled: attached.reverseEnabled,
+            forwardPriority: attached.forwardPriority,
+            reversePriority: attached.reversePriority
+        )
+    }
+}
+
+/// The PointMap draft's point state, brought back in step with the database
+/// after a change made somewhere else — Manage Points, an MCP tool, Study, a
+/// save in another window — without touching what was changed in the editor.
+/// Points are shared and written as they are edited, so the draft's copies of
+/// them are display copies to refresh; and an open Edit window's own
+/// attachments can change under it too. Pure (no database, no view state), so
+/// it can be checked on its own: the editor feeds it what it read and takes
+/// the three values back (`InstanceEditorWindowView.syncPointMapEntriesWithLibrary`).
+struct PointMapDraftSync {
+    /// The draft's list (`InstanceEditorDraft.pointMapEntries`).
+    var entries: [PointMapEntryDraft]
+    /// Saved points removed in this session (`pointMapRemovedEntries`).
+    var removedEntries: [Int64: PointMapEntryDraft]
+    /// The unsaved-changes baseline's points (`InstanceEditorSaveState.PointMap.points`);
+    /// nil in Add mode, which has no baseline.
+    var baselinePoints: [Int64: PointQuerySettings]?
+    /// How many LISTED points turned out to be deleted from the library.
+    private(set) var deletedListedCount = 0
+
+    init(
+        entries: [PointMapEntryDraft],
+        removedEntries: [Int64: PointMapEntryDraft],
+        baselinePoints: [Int64: PointQuerySettings]?
+    ) {
+        self.entries = entries
+        self.removedEntries = removedEntries
+        self.baselinePoints = baselinePoints
+    }
+
+    /// The points to read from the library for `apply`: everything the draft
+    /// mentions plus everything the instance has saved.
+    func pointIDsToFetch(savedAttachments: [PointMapPoint]?) -> Set<Int64> {
+        Set(entries.map(\.pointID))
+            .union(removedEntries.keys)
+            .union(savedAttachments?.map(\.pointID) ?? [])
+    }
+
+    /// - `library`: the points of `pointIDsToFetch` that still exist.
+    /// - `savedAttachments`: the instance's attachments as stored now; nil in
+    ///   Add mode (there is no instance yet).
+    ///
+    /// What it does:
+    /// - A point that no longer exists leaves the list, the removed-points
+    ///   stash and the baseline: it is not an unsaved change, and a save
+    ///   can't bring it back.
+    /// - Every other point's display copy is replaced by the library's.
+    /// - With `savedAttachments`: an attachment added elsewhere joins the
+    ///   list AND the baseline; one removed elsewhere leaves both; one that
+    ///   stays gets its current intervals, and its stored query settings
+    ///   become the baseline — and the draft's as well, unless they were
+    ///   changed in the editor (then the user's stand, as unsaved changes).
+    mutating func apply(library: [Int64: LibraryPoint], savedAttachments: [PointMapPoint]?) {
+        // Points deleted from the library.
+        let draftedIDs = Set(entries.map(\.pointID)).union(removedEntries.keys)
+        let goneIDs = draftedIDs.filter { library[$0] == nil }
+        deletedListedCount = entries.filter { goneIDs.contains($0.pointID) }.count
+        entries.removeAll { goneIDs.contains($0.pointID) }
+        for pointID in goneIDs {
+            removedEntries.removeValue(forKey: pointID)
+            baselinePoints?.removeValue(forKey: pointID)
+        }
+
+        // Display copies.
+        for index in entries.indices {
+            if let point = library[entries[index].pointID] {
+                entries[index].point = point.properties
+            }
+        }
+        for pointID in Array(removedEntries.keys) {
+            if let point = library[pointID] {
+                removedEntries[pointID]?.point = point.properties
+            }
+        }
+
+        guard let savedAttachments else { return }
+        let savedByPointID = Dictionary(
+            savedAttachments.map { ($0.pointID, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var kept: [PointMapEntryDraft] = []
+        kept.reserveCapacity(entries.count)
+        for var entry in entries {
+            if let attached = savedByPointID[entry.pointID] {
+                let stored = PointQuerySettings(attached)
+                // Unedited in the editor = still what was loaded: follow the store.
+                if entry.attachmentID != nil, baselinePoints?[entry.pointID] == entry.settings {
+                    entry.settings = stored
+                }
+                entry.attachmentID = attached.id
+                entry.forwardInterval = attached.forwardInterval
+                entry.reverseInterval = attached.reverseInterval
+                baselinePoints?[entry.pointID] = stored
+                kept.append(entry)
+            } else if entry.attachmentID != nil {
+                // Detached (or moved away) elsewhere: gone from this PointMap.
+                baselinePoints?.removeValue(forKey: entry.pointID)
+            } else {
+                // Added in the editor and not saved yet.
+                kept.append(entry)
+            }
+        }
+        entries = kept
+
+        // Points removed in the editor: one that is detached already needs no
+        // detaching; one still attached stays an unsaved removal.
+        for pointID in Array(removedEntries.keys) {
+            if let attached = savedByPointID[pointID] {
+                baselinePoints?[pointID] = PointQuerySettings(attached)
+            } else {
+                removedEntries.removeValue(forKey: pointID)
+                baselinePoints?.removeValue(forKey: pointID)
+            }
+        }
+
+        // Points attached elsewhere.
+        let knownIDs = Set(entries.map(\.pointID)).union(removedEntries.keys)
+        for attached in savedAttachments where !knownIDs.contains(attached.pointID) {
+            guard let point = library[attached.pointID] else { continue }
+            let stored = PointQuerySettings(attached)
+            entries.append(PointMapEntryDraft(
+                pointID: attached.pointID,
+                attachmentID: attached.id,
+                point: point.properties,
+                settings: stored,
+                forwardInterval: attached.forwardInterval,
+                reverseInterval: attached.reverseInterval
+            ))
+            baselinePoints?[attached.pointID] = stored
+        }
+    }
+}
+
 /// What the point form opens with.
 struct PointFormRequest {
     var title: String

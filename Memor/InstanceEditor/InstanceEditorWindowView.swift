@@ -101,6 +101,10 @@ struct InstanceEditorWindowView: View {
     /// (`requestedAutoEditAttachmentID`), parked until the window is key — see
     /// presentPendingAutoEditPointIfReady.
     @State private var pendingAutoEditPointID: Int64?
+    /// The point the point form was last opened to edit (nil for a new
+    /// point's form), so the form can be closed if that point leaves the
+    /// list under it — see syncPointMapEntriesWithLibrary.
+    @State private var pointMapEditingPointID: Int64?
     /// A Points-list row to scroll into view (the point an open request
     /// named — see selectRequestedPoint). The nonce makes a repeat request
     /// for the same row scroll again.
@@ -403,6 +407,12 @@ struct InstanceEditorWindowView: View {
                   let closingWindow = notification.object as? NSWindow,
                   closingWindow === hostWindow else { return }
             editBaseline = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .memorDidChangeDatabase)) { _ in
+            // Points are shared: one listed here may have been edited or
+            // deleted elsewhere, and this PointMap's points changed under an
+            // open window. (A no-op for every other kind of instance.)
+            syncPointMapEntriesWithLibrary()
         }
         .task {
             await loadInitialData()
@@ -919,12 +929,7 @@ struct InstanceEditorWindowView: View {
                     latitude: attached.latitude,
                     longitude: attached.longitude
                 ),
-                settings: PointQuerySettings(
-                    forwardEnabled: attached.forwardEnabled,
-                    reverseEnabled: attached.reverseEnabled,
-                    forwardPriority: attached.forwardPriority,
-                    reversePriority: attached.reversePriority
-                ),
+                settings: PointQuerySettings(attached),
                 forwardInterval: attached.forwardInterval,
                 reverseInterval: attached.reverseInterval
             )
@@ -1095,6 +1100,7 @@ struct InstanceEditorWindowView: View {
         initialLongitude: String = ""
     ) {
         let window = NSApp.keyWindow
+        pointMapEditingPointID = nil
         pointMapPointController.present(
             from: window,
             request: PointFormRequest(
@@ -1132,6 +1138,63 @@ struct InstanceEditorWindowView: View {
             draft.pointMapEntries.append(restored)
         } else {
             draft.pointMapEntries.append(PointMapEntryDraft(pointID: pointID, point: point, settings: settings))
+        }
+    }
+
+    /// Brings the PointMap draft back in step with the database after a
+    /// change made somewhere else (see `PointMapDraftSync`, which holds the
+    /// rules): reads what it needs, applies them, and writes back only what
+    /// changed. Runs on every `memorDidChangeDatabase` (this editor's own
+    /// writes included — it is idempotent) and when an Add tab is mounted
+    /// again, since a tab that isn't showing hears no notifications.
+    private func syncPointMapEntriesWithLibrary() {
+        guard isPointMapSelected, isInitialLoadComplete else { return }
+
+        // Edit mode follows the instance's own attachments too.
+        var savedAttachments: [PointMapPoint]?
+        if mode == .edit, editBaseline?.pointMap != nil, let instanceID = draft.loadedInstanceID {
+            // The instance itself is gone (deleted elsewhere): nothing to
+            // follow; leave the window as it is.
+            guard let instance = try? appDatabase.fetchPointMapInstance(instanceID: instanceID) else { return }
+            savedAttachments = instance.points
+        }
+
+        var sync = PointMapDraftSync(
+            entries: draft.pointMapEntries,
+            removedEntries: draft.pointMapRemovedEntries,
+            baselinePoints: editBaseline?.pointMap?.points
+        )
+        let pointIDs = sync.pointIDsToFetch(savedAttachments: savedAttachments)
+        guard !pointIDs.isEmpty,
+              let library = try? appDatabase.fetchPoints(ids: Array(pointIDs)) else { return }
+        sync.apply(library: library, savedAttachments: savedAttachments)
+
+        // Assign only what changed: this runs for every database change in
+        // the app, and each assignment re-renders the editor.
+        if sync.entries != draft.pointMapEntries {
+            draft.pointMapEntries = sync.entries
+        }
+        if sync.removedEntries != draft.pointMapRemovedEntries {
+            draft.pointMapRemovedEntries = sync.removedEntries
+        }
+        if let baselinePoints = sync.baselinePoints, baselinePoints != editBaseline?.pointMap?.points {
+            editBaseline?.pointMap?.points = baselinePoints
+        }
+        let listedIDs = Set(sync.entries.map(\.pointID))
+        if !pointMapListSelection.isSubset(of: listedIDs) {
+            pointMapListSelection.formIntersection(listedIDs)
+        }
+        // The form may be open on a point that just left the list.
+        if pointMapPointController.isPresented,
+           let editingPointID = pointMapEditingPointID,
+           !listedIDs.contains(editingPointID) {
+            pointMapPointController.close()
+        }
+        if sync.deletedListedCount > 0 {
+            let message = sync.deletedListedCount == 1
+                ? "1 point was deleted and has left this PointMap."
+                : "\(sync.deletedListedCount) points were deleted and have left this PointMap."
+            showToast(message: message, style: .success)
         }
     }
 
@@ -1204,6 +1267,7 @@ struct InstanceEditorWindowView: View {
         let otherPointMaps = ((try? appDatabase.fetchPointMapUsages(pointID: pointID)) ?? [])
             .filter { $0.instanceID != draft.loadedInstanceID }
             .map { $0.title.isEmpty ? "(untitled)" : $0.title }
+        pointMapEditingPointID = pointID
         pointMapPointController.present(
             from: window,
             request: PointFormRequest(
@@ -2751,7 +2815,12 @@ struct InstanceEditorWindowView: View {
 
     @MainActor
     private func loadInitialData() async {
-        defer { isInitialLoadComplete = true }
+        defer {
+            isInitialLoadComplete = true
+            // A restored Add tab's PointMap draft was out of sight — and out
+            // of earshot of database changes — while another tab showed.
+            syncPointMapEntriesWithLibrary()
+        }
         do {
             types = try appDatabase.fetchTypesOrderedByID()
             if mode == .edit, let requestedInstanceID {
