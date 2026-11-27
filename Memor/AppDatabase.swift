@@ -3826,12 +3826,9 @@ struct AppDatabase {
     /// attached to a PointMap instance in one step (the MCP tools that take a
     /// new point's fields).
     struct PointMapPointDraft: Hashable {
-        var name: String
-        var latitude: Double
-        var longitude: Double
+        var properties: PointProperties
         var forwardEnabled: Bool = true
         var reverseEnabled: Bool = false
-        var hint: String = ""
         var forwardPriority: Int = QUERY_PRIORITY_DEFAULT
         var reversePriority: Int = QUERY_PRIORITY_DEFAULT
     }
@@ -3879,7 +3876,13 @@ struct AppDatabase {
         newPoints: [PointMapPointDraft] = [],
         boundaryIDs: [Int64]
     ) throws -> Int64 {
-        try dbQueue.write { db in
+        // Before anything is written: a bad new point creates nothing.
+        let newPoints = try newPoints.map { draft in
+            var draft = draft
+            draft.properties = try Self.validatedPointProperties(draft.properties)
+            return draft
+        }
+        return try dbQueue.write { db in
             let pointMapTypeID = try Self.fetchPointMapTypeID(db: db)
 
             try db.execute(
@@ -3905,9 +3908,8 @@ struct AppDatabase {
             try Self.applyPointAttachments(db: db, instanceID: instanceID, points: points)
             for point in newPoints {
                 let attachmentID = try Self.insertNewPointAttachment(
-                    db: db, instanceID: instanceID,
-                    name: point.name, hint: point.hint, latitude: point.latitude, longitude: point.longitude
-                )
+                    db: db, instanceID: instanceID, properties: point.properties
+                ).attachmentID
                 try Self.setPointAttachmentQueries(
                     db: db, attachmentID: attachmentID,
                     forwardEnabled: point.forwardEnabled, reverseEnabled: point.reverseEnabled,
@@ -3958,42 +3960,34 @@ struct AppDatabase {
         }
     }
 
-    /// Creates a library point and attaches it to a PointMap instance. Returns
-    /// the ATTACHMENT id — the id a PointMap's point is known by everywhere
-    /// (`PointMapPoint.id`, links, query targets) — not the point's own.
+    /// Creates a library point and attaches it to a PointMap instance.
+    /// `properties` must already be validated. Returns both ids: the point's
+    /// own, and the ATTACHMENT's — the id a PointMap's point is known by
+    /// (`PointMapPoint.id`, links, query targets).
     private static func insertNewPointAttachment(
         db: Database,
         instanceID: Int64,
-        name: String,
-        hint: String,
-        latitude: Double,
-        longitude: Double
-    ) throws -> Int64 {
-        try db.execute(
-            sql: "INSERT INTO point (name, hint, latitude, longitude) VALUES (?, ?, ?, ?)",
-            arguments: [name, hint, latitude, longitude]
-        )
-        let pointID = db.lastInsertedRowID
+        properties: PointProperties
+    ) throws -> (pointID: Int64, attachmentID: Int64) {
+        let pointID = try insertPoint(db: db, properties)
         try db.execute(
             sql: "INSERT INTO pointmap_attachment (instance_id, point_id) VALUES (?, ?)",
             arguments: [instanceID, pointID]
         )
-        return db.lastInsertedRowID
+        return (pointID, db.lastInsertedRowID)
     }
 
-
-    // Adds a single point (query) to an existing PointMap instance. Returns the
-    // new point's id. Throws if `instanceID` is not a PointMap instance.
+    // Creates a new point in the library and adds it to an existing PointMap
+    // instance, in one transaction. Returns the new point's id and its
+    // attachment's. Throws if `instanceID` is not a PointMap instance.
     func addPointMapPoint(
         instanceID: Int64,
-        name: String,
-        latitude: Double,
-        longitude: Double,
+        properties: PointProperties,
         forwardEnabled: Bool,
-        reverseEnabled: Bool,
-        hint: String = ""
-    ) throws -> Int64 {
-        try dbQueue.write { db in
+        reverseEnabled: Bool
+    ) throws -> (pointID: Int64, attachmentID: Int64) {
+        let validated = try Self.validatedPointProperties(properties)
+        return try dbQueue.write { db in
             let isPointMapInstance = try Int.fetchOne(
                 db,
                 sql: "SELECT 1 FROM pointmap_instance WHERE instance_id = ?",
@@ -4003,13 +3997,13 @@ struct AppDatabase {
                 throw DatabaseError(message: "No PointMap instance with id \(instanceID).")
             }
 
-            let attachmentID = try Self.insertNewPointAttachment(
-                db: db, instanceID: instanceID,
-                name: name, hint: hint, latitude: latitude, longitude: longitude
+            let ids = try Self.insertNewPointAttachment(db: db, instanceID: instanceID, properties: validated)
+            try Self.setPointAttachmentQueries(
+                db: db, attachmentID: ids.attachmentID,
+                forwardEnabled: forwardEnabled, reverseEnabled: reverseEnabled,
+                forwardPriority: nil, reversePriority: nil
             )
-            try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: false, enabled: forwardEnabled)
-            try Self.setMapQueryEnabled(db: db, table: "pointmap_query", parentColumn: "attachment_id", parentID: attachmentID, isReverse: true, enabled: reverseEnabled)
-            return attachmentID
+            return ids
         }
     }
 

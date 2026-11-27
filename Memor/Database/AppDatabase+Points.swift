@@ -274,10 +274,16 @@ extension AppDatabase {
         return db.changesCount > 0 ? db.lastInsertedRowID : nil
     }
 
-    /// Adds existing points to a PointMap instance at once, each with its
-    /// Forward query enabled and Reverse off — the Add Point form's defaults.
-    /// Points the instance already has are left alone and reported back.
-    func attachPoints(pointIDs: [Int64], toPointMap instanceID: Int64) throws -> (attached: [Int64], alreadyThere: [Int64]) {
+    /// Adds existing points to a PointMap instance at once, each — unless
+    /// told otherwise — with its Forward query enabled and Reverse off, the
+    /// Add Point form's defaults. Points the instance already has are left
+    /// alone and reported back.
+    func attachPoints(
+        pointIDs: [Int64],
+        toPointMap instanceID: Int64,
+        forwardEnabled: Bool = true,
+        reverseEnabled: Bool = false
+    ) throws -> (attached: [Int64], alreadyThere: [Int64]) {
         try dbQueue.write { db in
             let isPointMapInstance = try Int.fetchOne(
                 db,
@@ -305,7 +311,11 @@ extension AppDatabase {
                 }
                 try Self.setMapQueryEnabled(
                     db: db, table: "pointmap_query", parentColumn: "attachment_id",
-                    parentID: attachmentID, isReverse: false, enabled: true
+                    parentID: attachmentID, isReverse: false, enabled: forwardEnabled
+                )
+                try Self.setMapQueryEnabled(
+                    db: db, table: "pointmap_query", parentColumn: "attachment_id",
+                    parentID: attachmentID, isReverse: true, enabled: reverseEnabled
                 )
                 attached.append(pointID)
             }

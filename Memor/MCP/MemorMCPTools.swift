@@ -152,38 +152,50 @@ enum MemorMCPTools {
                 appDatabase: appDatabase
             ))
         case "add_pointmap_point":
-            let instanceID = try arguments.requireInt64("instance_id")
-            let name = try arguments.requireString("name")
-            let latitude = try arguments.requireDouble("latitude")
-            let longitude = try arguments.requireDouble("longitude")
-            let forwardEnabled = try arguments.optionalBool("forward_enabled") ?? true
-            let reverseEnabled = try arguments.optionalBool("reverse_enabled") ?? false
-            let hint = try arguments.optionalString("hint") ?? ""
             return try jsonResult(addPointMapPoint(
-                instanceID: instanceID,
-                name: name,
-                latitude: latitude,
-                longitude: longitude,
-                forwardEnabled: forwardEnabled,
-                reverseEnabled: reverseEnabled,
-                hint: hint,
+                instanceID: try arguments.requireInt64("instance_id"),
+                item: arguments,
                 appDatabase: appDatabase
             ))
         case "update_pointmap_point":
             return try jsonResult(updatePointMapPoint(
                 instanceID: try arguments.requireInt64("instance_id"),
-                pointID: try arguments.requireInt64("point_id"),
-                name: try arguments.optionalString("name"),
-                latitude: try arguments.optionalDouble("latitude"),
-                longitude: try arguments.optionalDouble("longitude"),
+                pointID: try arguments.optionalInt64("point_id"),
+                attachmentID: try arguments.optionalInt64("attachment_id"),
+                edits: try parsePointEdits(arguments),
                 forwardEnabled: try arguments.optionalBool("forward_enabled"),
                 reverseEnabled: try arguments.optionalBool("reverse_enabled"),
-                hint: try arguments.optionalString("hint"),
                 appDatabase: appDatabase
             ))
-        case "delete_pointmap_point":
-            return try jsonResult(deletePointMapPoint(
+        case "remove_pointmap_point":
+            return try jsonResult(removePointMapPoint(
                 instanceID: try arguments.requireInt64("instance_id"),
+                pointID: try arguments.optionalInt64("point_id"),
+                attachmentID: try arguments.optionalInt64("attachment_id"),
+                appDatabase: appDatabase
+            ))
+
+        // Point library
+        case "list_points":
+            return try jsonResult(listPoints(
+                search: try arguments.optionalString("search"),
+                unusedOnly: try arguments.optionalBool("unused_only") ?? false,
+                limit: Int(try arguments.optionalInt64("limit") ?? 200),
+                appDatabase: appDatabase
+            ))
+        case "create_point":
+            return try jsonResult(createPoint(
+                properties: try parseNewPointProperties(arguments),
+                appDatabase: appDatabase
+            ))
+        case "update_point":
+            return try jsonResult(updatePoint(
+                pointID: try arguments.requireInt64("point_id"),
+                edits: try parsePointEdits(arguments),
+                appDatabase: appDatabase
+            ))
+        case "delete_point":
+            return try jsonResult(deletePoint(
                 pointID: try arguments.requireInt64("point_id"),
                 appDatabase: appDatabase
             ))
@@ -836,7 +848,10 @@ enum MemorMCPTools {
 
     private static func getInstanceResult(instanceID: Int64, appDatabase: AppDatabase) throws -> CallTool.Result {
         if let pointMap = try appDatabase.fetchPointMapInstance(instanceID: instanceID) {
-            var dto = PointMapInstanceDTO(pointMap)
+            var dto = PointMapInstanceDTO(
+                pointMap,
+                pointsByID: try appDatabase.fetchPoints(ids: pointMap.points.map(\.pointID))
+            )
             dto.priority = try appDatabase.fetchInstancePriority(instanceID: instanceID)
             return try jsonResult(dto)
         }
@@ -1333,18 +1348,105 @@ enum MemorMCPTools {
         }
     }
 
-    private static func parsePointDraft(_ item: [String: Value]) throws -> AppDatabase.PointMapPointDraft {
-        let latitude = try item.requireDouble("latitude")
-        let longitude = try item.requireDouble("longitude")
-        try validateCoordinates(latitude: latitude, longitude: longitude)
-        return AppDatabase.PointMapPointDraft(
+    /// Runs the database layer's point validation, with its failures reworded
+    /// for a tool caller (argument names instead of form labels).
+    private static func validatedPointProperties(_ properties: PointProperties) throws -> PointProperties {
+        try validateCoordinates(latitude: properties.latitude, longitude: properties.longitude)
+        do {
+            return try AppDatabase.validatedPointProperties(properties)
+        } catch let error as AppDatabase.PointValidationError {
+            throw MemorMCPToolError(
+                message: error.message == "Name is required." ? "`name` must not be empty." : error.message
+            )
+        }
+    }
+
+    /// A NEW point's fields, from a tool's arguments or a `points` item: name
+    /// and coordinates required; hint, description and source optional.
+    private static func parseNewPointProperties(_ item: [String: Value]) throws -> PointProperties {
+        try validatedPointProperties(PointProperties(
             name: try item.requireString("name"),
-            latitude: latitude,
-            longitude: longitude,
-            forwardEnabled: try item.optionalBool("forward_enabled") ?? true,
-            reverseEnabled: try item.optionalBool("reverse_enabled") ?? false,
-            hint: try item.optionalString("hint") ?? ""
+            hint: try item.optionalString("hint") ?? "",
+            latitude: try item.requireDouble("latitude"),
+            longitude: try item.requireDouble("longitude"),
+            description: try item.optionalString("description") ?? "",
+            source: try item.optionalString("source") ?? ""
+        ))
+    }
+
+    /// The point fields an update tool was given; nil = leave as it is.
+    private struct PointEdits {
+        var name: String?
+        var hint: String?
+        var latitude: Double?
+        var longitude: Double?
+        var description: String?
+        var source: String?
+
+        var isEmpty: Bool {
+            name == nil && hint == nil && latitude == nil && longitude == nil && description == nil && source == nil
+        }
+
+        func applied(to properties: PointProperties) -> PointProperties {
+            var edited = properties
+            if let name { edited.name = name }
+            if let hint { edited.hint = hint }
+            if let latitude { edited.latitude = latitude }
+            if let longitude { edited.longitude = longitude }
+            if let description { edited.description = description }
+            if let source { edited.source = source }
+            return edited
+        }
+    }
+
+    private static func parsePointEdits(_ arguments: [String: Value]) throws -> PointEdits {
+        PointEdits(
+            name: try arguments.optionalString("name"),
+            hint: try arguments.optionalString("hint"),
+            latitude: try arguments.optionalDouble("latitude"),
+            longitude: try arguments.optionalDouble("longitude"),
+            description: try arguments.optionalString("description"),
+            source: try arguments.optionalString("source")
         )
+    }
+
+    /// The keys that describe a NEW point. An item naming an existing point by
+    /// `point_id` must carry none of them: which one would win is not for the
+    /// tool to guess.
+    private static let newPointFieldKeys = ["name", "latitude", "longitude", "hint", "description", "source"]
+
+    private static func rejectNewPointFields(in item: [String: Value]) throws {
+        let given = newPointFieldKeys.filter { item[$0] != nil }
+        guard given.isEmpty else {
+            throw MemorMCPToolError(message: "Give either `point_id` (an existing point) or a new point's fields (\(given.joined(separator: ", "))), not both. To change an existing point use update_point.")
+        }
+    }
+
+    /// The attachment a per-PointMap point tool addresses — by `attachment_id`
+    /// (the point's id on that instance) or by the library `point_id` it
+    /// shows. Exactly one.
+    private static func resolvePointAttachment(
+        instanceID: Int64,
+        pointID: Int64?,
+        attachmentID: Int64?,
+        appDatabase: AppDatabase
+    ) throws -> PointMapPoint {
+        guard (pointID == nil) != (attachmentID == nil) else {
+            throw MemorMCPToolError(message: "Give exactly one of `point_id` (the point's library id) or `attachment_id` (its id on this PointMap instance).")
+        }
+        guard let current = try appDatabase.fetchPointMapInstance(instanceID: instanceID) else {
+            throw MemorMCPToolError(message: "No PointMap instance with id \(instanceID).")
+        }
+        if let attachmentID {
+            guard let attached = current.points.first(where: { $0.id == attachmentID }) else {
+                throw MemorMCPToolError(message: "No point with attachment_id \(attachmentID) on PointMap instance \(instanceID).")
+            }
+            return attached
+        }
+        guard let attached = current.points.first(where: { $0.pointID == pointID }) else {
+            throw MemorMCPToolError(message: "Point \(pointID ?? 0) is not on PointMap instance \(instanceID).")
+        }
+        return attached
     }
 
     // Parses an optional point_size argument ("small"/"medium"/"large") into the enum.
@@ -1382,14 +1484,43 @@ enum MemorMCPTools {
         if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             throw MemorMCPToolError(message: "`title` must not be empty.")
         }
-        let drafts = try pointItems.enumerated().map { index, item in
+        // Each item is an existing library point (`point_id`) to attach, or a
+        // new point's fields to create and attach. Everything is checked
+        // before anything is written.
+        var existingPoints: [AppDatabase.PointMapAttachmentDraft] = []
+        var newPoints: [AppDatabase.PointMapPointDraft] = []
+        for (index, item) in pointItems.enumerated() {
             do {
-                return try parsePointDraft(item)
+                let forwardEnabled = try item.optionalBool("forward_enabled") ?? true
+                let reverseEnabled = try item.optionalBool("reverse_enabled") ?? false
+                if let pointID = try item.optionalInt64("point_id") {
+                    try rejectNewPointFields(in: item)
+                    existingPoints.append(AppDatabase.PointMapAttachmentDraft(
+                        pointID: pointID, forwardEnabled: forwardEnabled, reverseEnabled: reverseEnabled
+                    ))
+                } else {
+                    newPoints.append(AppDatabase.PointMapPointDraft(
+                        properties: try parseNewPointProperties(item),
+                        forwardEnabled: forwardEnabled,
+                        reverseEnabled: reverseEnabled
+                    ))
+                }
             } catch let error as MemorMCPToolError {
                 throw MemorMCPToolError(message: "points[\(index)]: \(error.message)")
             }
         }
+        let existingIDs = existingPoints.map(\.pointID)
+        guard Set(existingIDs).count == existingIDs.count else {
+            throw MemorMCPToolError(message: "`points` names the same point_id more than once; a PointMap shows a point at most once.")
+        }
+        let knownPoints = try appDatabase.fetchPoints(ids: existingIDs)
+        let unknownIDs = existingIDs.filter { knownPoints[$0] == nil }
+        guard unknownIDs.isEmpty else {
+            throw MemorMCPToolError(message: "Unknown point id(s): \(unknownIDs.map(String.init).joined(separator: ", ")). Use list_points to discover points.")
+        }
         try validateBoundaryIDs(boundaryIDs, appDatabase: appDatabase)
+        // One transaction: the existing points are attached first, in the
+        // order given, then the new ones are created and attached.
         let instanceID = try appDatabase.makePointMapInstance(
             title: title,
             description: description,
@@ -1398,14 +1529,12 @@ enum MemorMCPTools {
             defaultZoom: defaultZoom,
             showAllPointsInQuestion: showAllPointsInQuestion,
             pointSize: pointSize,
-            points: [],
-            // Each item is a new point: created in the library and attached
-            // to the instance in the same transaction.
-            newPoints: drafts,
+            points: existingPoints,
+            newPoints: newPoints,
             boundaryIDs: boundaryIDs
         )
         postDatabaseChange()
-        return CreatedPointMapInstanceDTO(instanceID: instanceID, pointCount: drafts.count)
+        return CreatedPointMapInstanceDTO(instanceID: instanceID, pointCount: existingPoints.count + newPoints.count)
     }
 
     private static func updatePointMapInstance(
@@ -1448,96 +1577,161 @@ enum MemorMCPTools {
         return OkDTO()
     }
 
+    /// add_pointmap_point: attaches an existing library point (`point_id`) to
+    /// the instance, or creates a new point from the given fields and
+    /// attaches that.
     private static func addPointMapPoint(
         instanceID: Int64,
-        name: String,
-        latitude: Double,
-        longitude: Double,
-        forwardEnabled: Bool,
-        reverseEnabled: Bool,
-        hint: String,
+        item: [String: Value],
         appDatabase: AppDatabase
-    ) throws -> CreatedPointDTO {
-        guard (try? appDatabase.fetchPointMapInstance(instanceID: instanceID)) != nil else {
+    ) throws -> PointMapPointRefDTO {
+        guard try appDatabase.fetchPointMapInstanceTitle(instanceID: instanceID) != nil else {
             throw MemorMCPToolError(message: "No PointMap instance with id \(instanceID).")
         }
-        try validateCoordinates(latitude: latitude, longitude: longitude)
-        let pointID = try appDatabase.addPointMapPoint(
+        let forwardEnabled = try item.optionalBool("forward_enabled") ?? true
+        let reverseEnabled = try item.optionalBool("reverse_enabled") ?? false
+
+        if let pointID = try item.optionalInt64("point_id") {
+            try rejectNewPointFields(in: item)
+            guard try appDatabase.fetchPoints(ids: [pointID])[pointID] != nil else {
+                throw MemorMCPToolError(message: "No point with id \(pointID). Use list_points to discover points.")
+            }
+            let result = try appDatabase.attachPoints(
+                pointIDs: [pointID], toPointMap: instanceID,
+                forwardEnabled: forwardEnabled, reverseEnabled: reverseEnabled
+            )
+            guard result.alreadyThere.isEmpty else {
+                throw MemorMCPToolError(message: "Point \(pointID) is already on PointMap instance \(instanceID); use update_pointmap_point to change its query directions there.")
+            }
+            guard let attachment = try appDatabase.fetchPointMapUsages(pointID: pointID)
+                .first(where: { $0.instanceID == instanceID }) else {
+                throw MemorMCPToolError(message: "Point \(pointID) could not be added to PointMap instance \(instanceID).")
+            }
+            postDatabaseChange()
+            return PointMapPointRefDTO(
+                instanceID: instanceID, pointID: pointID, attachmentID: attachment.attachmentID, createdPoint: false
+            )
+        }
+
+        let ids = try appDatabase.addPointMapPoint(
             instanceID: instanceID,
-            name: name,
-            latitude: latitude,
-            longitude: longitude,
+            properties: try parseNewPointProperties(item),
             forwardEnabled: forwardEnabled,
-            reverseEnabled: reverseEnabled,
-            hint: hint
+            reverseEnabled: reverseEnabled
         )
         postDatabaseChange()
-        return CreatedPointDTO(pointID: pointID, instanceID: instanceID)
+        return PointMapPointRefDTO(
+            instanceID: instanceID, pointID: ids.pointID, attachmentID: ids.attachmentID, createdPoint: true
+        )
     }
 
+    /// update_pointmap_point: the given point fields are written to the
+    /// shared point (re-read first, so fields not given are kept); the
+    /// directions are this instance's.
     private static func updatePointMapPoint(
         instanceID: Int64,
-        pointID: Int64,
-        name: String?,
-        latitude: Double?,
-        longitude: Double?,
+        pointID: Int64?,
+        attachmentID: Int64?,
+        edits: PointEdits,
         forwardEnabled: Bool?,
         reverseEnabled: Bool?,
-        hint: String?,
         appDatabase: AppDatabase
     ) throws -> OkDTO {
-        guard let current = try appDatabase.fetchPointMapInstance(instanceID: instanceID) else {
-            throw MemorMCPToolError(message: "No PointMap instance with id \(instanceID).")
-        }
-        // `pointID` is the point's id within this PointMap — its attachment.
-        guard let old = current.points.first(where: { $0.id == pointID }) else {
-            throw MemorMCPToolError(message: "No point with id \(pointID) on PointMap instance \(instanceID).")
-        }
-        // Only the given fields change; the rest of the point is re-read so a
-        // field this tool doesn't take (description, source) is kept.
+        let attached = try resolvePointAttachment(
+            instanceID: instanceID, pointID: pointID, attachmentID: attachmentID, appDatabase: appDatabase
+        )
         var properties: PointProperties?
-        if name != nil || latitude != nil || longitude != nil || hint != nil {
-            guard var merged = try appDatabase.fetchPoints(ids: [old.pointID])[old.pointID]?.properties else {
-                throw MemorMCPToolError(message: "No point with id \(pointID) on PointMap instance \(instanceID).")
+        if !edits.isEmpty {
+            guard let current = try appDatabase.fetchPoints(ids: [attached.pointID])[attached.pointID] else {
+                throw MemorMCPToolError(message: "No point with id \(attached.pointID).")
             }
-            if let name { merged.name = name }
-            if let latitude { merged.latitude = latitude }
-            if let longitude { merged.longitude = longitude }
-            if let hint { merged.hint = hint }
-            try validateCoordinates(latitude: merged.latitude, longitude: merged.longitude)
-            properties = merged
+            properties = try validatedPointProperties(edits.applied(to: current.properties))
         }
-        do {
-            try appDatabase.updatePointMapPoint(
-                instanceID: instanceID,
-                attachmentID: pointID,
-                properties: properties,
-                forwardEnabled: forwardEnabled,
-                reverseEnabled: reverseEnabled
-            )
-        } catch let error as AppDatabase.PointValidationError {
-            throw MemorMCPToolError(message: error.message)
-        }
+        try appDatabase.updatePointMapPoint(
+            instanceID: instanceID,
+            attachmentID: attached.id,
+            properties: properties,
+            forwardEnabled: forwardEnabled,
+            reverseEnabled: reverseEnabled
+        )
         postDatabaseChange()
         return OkDTO()
     }
 
-    private static func deletePointMapPoint(
+    /// remove_pointmap_point: the point leaves this PointMap (its queries
+    /// here go, with their progress); the point itself stays in the library.
+    private static func removePointMapPoint(
         instanceID: Int64,
-        pointID: Int64,
+        pointID: Int64?,
+        attachmentID: Int64?,
         appDatabase: AppDatabase
     ) throws -> OkDTO {
-        guard let current = try appDatabase.fetchPointMapInstance(instanceID: instanceID) else {
-            throw MemorMCPToolError(message: "No PointMap instance with id \(instanceID).")
-        }
-        guard current.points.contains(where: { $0.id == pointID }) else {
-            throw MemorMCPToolError(message: "No point with id \(pointID) on PointMap instance \(instanceID).")
-        }
-        // The point leaves this PointMap (its queries here go, with their
-        // progress); the point itself stays in the library.
-        try appDatabase.detachPointMapPoint(instanceID: instanceID, attachmentID: pointID)
+        let attached = try resolvePointAttachment(
+            instanceID: instanceID, pointID: pointID, attachmentID: attachmentID, appDatabase: appDatabase
+        )
+        try appDatabase.detachPointMapPoint(instanceID: instanceID, attachmentID: attached.id)
         postDatabaseChange()
         return OkDTO()
+    }
+
+    // MARK: - Point library tools
+
+    private static func pointDTO(pointID: Int64, appDatabase: AppDatabase) throws -> PointDTO {
+        guard let point = try appDatabase.fetchPoints(ids: [pointID])[pointID] else {
+            throw MemorMCPToolError(message: "No point with id \(pointID).")
+        }
+        return PointDTO(point, pointMaps: try appDatabase.fetchPointMapUsages(pointID: pointID))
+    }
+
+    /// list_points: the library, optionally narrowed the way Manage Points'
+    /// search box and "Unused only" narrow it.
+    private static func listPoints(
+        search: String?,
+        unusedOnly: Bool,
+        limit: Int,
+        appDatabase: AppDatabase
+    ) throws -> PointListDTO {
+        guard limit >= 1 else {
+            throw MemorMCPToolError(message: "`limit` must be at least 1.")
+        }
+        let matching = try appDatabase.fetchPointLibraryRows().filter { row in
+            (!unusedOnly || row.pointMaps.isEmpty) && ManagedPointRow(row).matches(search ?? "")
+        }
+        let taken = matching.prefix(limit)
+        return PointListDTO(
+            totalCount: matching.count,
+            truncated: taken.count < matching.count,
+            points: taken.map { PointDTO($0.point, pointMaps: $0.pointMaps) }
+        )
+    }
+
+    private static func createPoint(properties: PointProperties, appDatabase: AppDatabase) throws -> PointDTO {
+        let pointID = try appDatabase.createPoint(properties)
+        postDatabaseChange()
+        return try pointDTO(pointID: pointID, appDatabase: appDatabase)
+    }
+
+    private static func updatePoint(pointID: Int64, edits: PointEdits, appDatabase: AppDatabase) throws -> PointDTO {
+        guard let current = try appDatabase.fetchPoints(ids: [pointID])[pointID] else {
+            throw MemorMCPToolError(message: "No point with id \(pointID).")
+        }
+        guard !edits.isEmpty else {
+            throw MemorMCPToolError(message: "Give at least one of name, hint, latitude, longitude, description, source.")
+        }
+        try appDatabase.updatePoint(id: pointID, try validatedPointProperties(edits.applied(to: current.properties)))
+        postDatabaseChange()
+        return try pointDTO(pointID: pointID, appDatabase: appDatabase)
+    }
+
+    private static func deletePoint(pointID: Int64, appDatabase: AppDatabase) throws -> DeletedPointDTO {
+        guard try appDatabase.fetchPoints(ids: [pointID])[pointID] != nil else {
+            throw MemorMCPToolError(message: "No point with id \(pointID).")
+        }
+        // Read before the delete: this is what the cascade removes.
+        let usage = try appDatabase.fetchPointUsage(pointIDs: [pointID])
+        try appDatabase.deletePoints(ids: [pointID])
+        postDatabaseChange()
+        return DeletedPointDTO(usage: usage)
     }
 
     // MARK: - BoundaryMap tools
@@ -2018,6 +2212,9 @@ enum MemorMCPTools {
                 throw MemorMCPToolError(message: "PointMap query payload missing.")
             }
             let point = payload.points.first(where: { $0.id == payload.attachmentID })
+            // The render payload carries only what a map draws; the rest of
+            // the point comes from the library.
+            let libraryPoint = try point.flatMap { try appDatabase.fetchPoints(ids: [$0.pointID])[$0.pointID] }
             return RenderedQueryDTO(
                 kind: "pointmap",
                 instanceID: query.instanceID,
@@ -2027,7 +2224,17 @@ enum MemorMCPTools {
                 questionHTML: nil,
                 answerHTML: nil,
                 instanceTitle: payload.instanceTitle,
-                point: point.map { RenderedPointDTO(id: $0.id, name: $0.name, latitude: $0.latitude, longitude: $0.longitude) },
+                point: point.map {
+                    RenderedPointDTO(
+                        attachmentID: $0.id,
+                        pointID: $0.pointID,
+                        name: $0.name,
+                        latitude: $0.latitude,
+                        longitude: $0.longitude,
+                        description: libraryPoint?.properties.description ?? "",
+                        source: libraryPoint?.properties.source ?? ""
+                    )
+                },
                 showAllPointsInQuestion: payload.showAllPointsInQuestion,
                 boundary: nil,
                 showAllBoundariesInQuestion: nil
@@ -2970,7 +3177,7 @@ enum MemorMCPTools {
 
             Tool(
                 name: "create_pointmap_instance",
-                description: "Create a new PointMap instance (a named map with studyable points). Optional points array seeds initial points, each {name, latitude, longitude, forward_enabled? (default true), reverse_enabled? (default false), hint? (default empty)}. A point's hint is text shown in Study mode before the answer is revealed, on Forward queries only. description (default empty) is a free-text note about the instance; it is never shown in Study mode. default_center_lat/lng (default 0) and default_zoom (default 2) set the question map's initial viewport. point_size (\"small\"/\"medium\"/\"large\", default \"medium\") scales how large the markers render. boundary_ids optionally overlays boundary outlines on the map (discover via list_boundary_sets / list_boundaries).",
+                description: "Create a new PointMap instance (a named map with studyable points). Points are shared, app-wide entities (see list_points): a PointMap instance shows points, and each point it shows has its own Forward/Reverse queries on that instance. The optional points array seeds the instance; each item is EITHER {point_id} — an existing library point to show (reuse one rather than creating a second point for the same place) — OR a new point's fields {name, latitude, longitude, hint? (default empty), description?, source?}, which creates the point in the library too. Either kind takes forward_enabled? (default true) and reverse_enabled? (default false). Existing points are attached first, then the new ones. A point's hint is text shown in Study mode before the answer is revealed, on Forward queries only; a point's description and source are never shown in Study mode. The instance's own description (default empty) is a free-text note, also never shown in Study mode. default_center_lat/lng (default 0) and default_zoom (default 2) set the question map's initial viewport. point_size (\"small\"/\"medium\"/\"large\", default \"medium\") scales how large the markers render. boundary_ids optionally overlays boundary outlines on the map (discover via list_boundary_sets / list_boundaries).",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -2986,14 +3193,16 @@ enum MemorMCPTools {
                             "items": .object([
                                 "type": .string("object"),
                                 "properties": .object([
+                                    "point_id": described(int64Number, "An existing library point to show on the instance. Give this OR a new point's name/latitude/longitude, not both."),
                                     "name": stringValue,
                                     "latitude": numberValue,
                                     "longitude": numberValue,
+                                    "hint": stringValue,
+                                    "description": stringValue,
+                                    "source": stringValue,
                                     "forward_enabled": boolValue,
-                                    "reverse_enabled": boolValue,
-                                    "hint": stringValue
-                                ]),
-                                "required": .array([.string("name"), .string("latitude"), .string("longitude")])
+                                    "reverse_enabled": boolValue
+                                ])
                             ])
                         ]),
                         "boundary_ids": int64Array
@@ -3003,7 +3212,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "update_pointmap_instance",
-                description: "Update a PointMap instance's title, description (free-text note, never shown in Study mode), default viewport (center/zoom), show_all_points_in_question, point_size (\"small\"/\"medium\"/\"large\"), and/or attached boundary outlines (boundary_ids replaces the full set). Omitted arguments keep their current values; points are untouched (use add/update/delete_pointmap_point).",
+                description: "Update a PointMap instance's title, description (free-text note, never shown in Study mode), default viewport (center/zoom), show_all_points_in_question, point_size (\"small\"/\"medium\"/\"large\"), and/or attached boundary outlines (boundary_ids replaces the full set). Omitted arguments keep their current values; points are untouched (use add_pointmap_point / update_pointmap_point / remove_pointmap_point).",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3022,49 +3231,113 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "add_pointmap_point",
-                description: "Add a point (query) to an existing PointMap instance, identified by instance_id. Provide the point name and its latitude (-90..90) / longitude (-180..180). forward_enabled (default true) and reverse_enabled (default false) control which of the point's two queries are enabled; set both to false for a point with no active query. hint (default empty) is text shown in Study mode before the answer is revealed, on Forward queries only.",
+                description: "Add a point to an existing PointMap instance (instance_id). EITHER pass point_id to show an existing library point on the instance — check list_points first, and reuse a point rather than creating a second one for the same place; it fails if the instance already shows that point — OR pass a new point's name, latitude (-90..90) and longitude (-180..180), with optional hint, description and source, to create the point in the library and show it. forward_enabled (default true) and reverse_enabled (default false) control which of the point's two queries on this instance are enabled; set both to false for a point with no active query. hint (default empty) is text shown in Study mode before the answer is revealed, on Forward queries only. Returns point_id (the point's own id, the same on every PointMap), attachment_id (its id on this instance — what a map query's query_type_id is) and created_point.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
                         "instance_id": int64Number,
+                        "point_id": described(int64Number, "An existing library point to show on the instance. Give this OR a new point's name/latitude/longitude, not both."),
                         "name": stringValue,
                         "latitude": numberValue,
                         "longitude": numberValue,
+                        "hint": stringValue,
+                        "description": stringValue,
+                        "source": stringValue,
                         "forward_enabled": boolValue,
-                        "reverse_enabled": boolValue,
-                        "hint": stringValue
+                        "reverse_enabled": boolValue
                     ]),
-                    "required": .array([.string("instance_id"), .string("name"), .string("latitude"), .string("longitude")])
+                    "required": .array([.string("instance_id")])
                 ])
             ),
             Tool(
                 name: "update_pointmap_point",
-                description: "Update a point on a PointMap instance: name, hint, coordinates, and/or which query directions are enabled. Omitted arguments keep their current values (pass hint as an empty string to clear it). The hint is shown in Study mode before the answer is revealed, on Forward queries only. A point is shared: its name, hint and coordinates change on EVERY PointMap instance that shows it, while the query directions are this instance's alone. WARNING: disabling a direction (forward_enabled/reverse_enabled = false) permanently deletes that direction's SRS progress on this instance; re-enabling starts it as new.",
+                description: "Update a point as one PointMap instance shows it. Address it by exactly one of point_id (the point's own, library id) or attachment_id (its id on this instance; get_instance lists both). Two kinds of change: (1) the point's own fields — name, hint, latitude, longitude, description, source — which belong to the SHARED point and so change on EVERY PointMap instance that shows it (the same as update_point); (2) forward_enabled / reverse_enabled, which are this instance's alone. Omitted arguments keep their current values (pass an empty string to clear hint, description or source). The hint is shown in Study mode before the answer is revealed, on Forward queries only. WARNING: disabling a direction (forward_enabled/reverse_enabled = false) permanently deletes that direction's SRS progress on this instance; re-enabling starts it as new.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
                         "instance_id": int64Number,
+                        "point_id": described(int64Number, "The point's own (library) id. Give this OR attachment_id."),
+                        "attachment_id": described(int64Number, "The point's id on this PointMap instance. Give this OR point_id."),
+                        "name": stringValue,
+                        "latitude": numberValue,
+                        "longitude": numberValue,
+                        "hint": stringValue,
+                        "description": stringValue,
+                        "source": stringValue,
+                        "forward_enabled": boolValue,
+                        "reverse_enabled": boolValue
+                    ]),
+                    "required": .array([.string("instance_id")])
+                ])
+            ),
+            Tool(
+                name: "remove_pointmap_point",
+                description: "Remove a point from a PointMap instance, along with both of its queries on that instance and their SRS progress (irreversible). Address it by exactly one of point_id (the point's own, library id) or attachment_id (its id on this instance). The point itself is NOT deleted: it stays in the point library, and on any other PointMap instance that shows it. To delete a point everywhere use delete_point. (Formerly delete_pointmap_point.)",
+                inputSchema: .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "instance_id": int64Number,
+                        "point_id": described(int64Number, "The point's own (library) id. Give this OR attachment_id."),
+                        "attachment_id": described(int64Number, "The point's id on this PointMap instance. Give this OR point_id.")
+                    ]),
+                    "required": .array([.string("instance_id")])
+                ])
+            ),
+
+            Tool(
+                name: "list_points",
+                description: "List the point library: every point, whether or not a PointMap instance shows it. A point is an app-wide entity — name (HTML), hint, latitude/longitude, description, source — stored once; PointMap instances show points, and each (PointMap, point) pair has its own Forward/Reverse queries and study progress. Each result has point_id and pointmaps: the instances showing it, each with instance_id, attachment_id (the point's id on that instance, which is what a map query's query_type_id is) and title. Optional search narrows to points whose name, hint, description, source or PointMap titles contain the text (case- and diacritic-insensitive); unused_only keeps the points no PointMap shows. At most `limit` points are returned (default 200); total_count and truncated say whether there are more.",
+                inputSchema: .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "search": stringValue,
+                        "unused_only": boolValue,
+                        "limit": int64Number
+                    ])
+                ])
+            ),
+            Tool(
+                name: "create_point",
+                description: "Create a point in the point library, on no PointMap instance yet (add_pointmap_point with its point_id shows it on one; add_pointmap_point with a new point's fields does both steps at once). name (HTML allowed), latitude (-90..90) and longitude (-180..180) are required; hint (text shown in Study mode before the answer is revealed, on Forward queries only), description and source (both never shown in Study mode) default to empty. Check list_points first: the same place should be ONE point shown on several PointMaps, not several points. Returns the point.",
+                inputSchema: .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "name": stringValue,
+                        "latitude": numberValue,
+                        "longitude": numberValue,
+                        "hint": stringValue,
+                        "description": stringValue,
+                        "source": stringValue
+                    ]),
+                    "required": .array([.string("name"), .string("latitude"), .string("longitude")])
+                ])
+            ),
+            Tool(
+                name: "update_point",
+                description: "Update a library point's own fields: name, hint, latitude, longitude, description, source. Omitted arguments keep their current values (pass an empty string to clear hint, description or source). The point is shared, so the change shows on EVERY PointMap instance that shows it. Query directions and priorities are per PointMap instance and are not touched (update_pointmap_point, set_query_priority). Returns the point.",
+                inputSchema: .object([
+                    "type": .string("object"),
+                    "properties": .object([
                         "point_id": int64Number,
                         "name": stringValue,
                         "latitude": numberValue,
                         "longitude": numberValue,
-                        "forward_enabled": boolValue,
-                        "reverse_enabled": boolValue,
-                        "hint": stringValue
+                        "hint": stringValue,
+                        "description": stringValue,
+                        "source": stringValue
                     ]),
-                    "required": .array([.string("instance_id"), .string("point_id")])
+                    "required": .array([.string("point_id")])
                 ])
             ),
             Tool(
-                name: "delete_pointmap_point",
-                description: "Remove a point from a PointMap instance, along with both of its queries on that instance and their SRS progress (irreversible). The point itself is not deleted: it stays in the point library, and on any other PointMap instance that shows it.",
+                name: "delete_point",
+                description: "Delete a point from the library, everywhere. IRREVERSIBLE: the point is removed from every PointMap instance that shows it, and its queries on those instances are deleted with their SRS progress (the result reports removed_from_pointmap_instances and removed_pointmap_queries; list_points shows where a point is used beforehand). To take a point off ONE PointMap instance and keep the point, use remove_pointmap_point.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
-                        "instance_id": int64Number,
                         "point_id": int64Number
                     ]),
-                    "required": .array([.string("instance_id"), .string("point_id")])
+                    "required": .array([.string("point_id")])
                 ])
             ),
 
@@ -3336,7 +3609,7 @@ enum MemorMCPTools {
 
             Tool(
                 name: "search_queries",
-                description: "Search queries (individual flashcards) using Memor's query search language — the same language Stack `search` expressions use, so a Stack's search returns exactly that Stack's queries. Components: literal:text, type:name (or type:ID by type ID), qt:type:queryType (that query type's queries on the named type — user-defined, Person built-in, or map Forward/Reverse query names), collection:name / col:name (or col:ID by collection ID), office:name (queries of Person instances holding the named office), id:number, :new, OR, NOT, parentheses, double quotes for spaces; empty string matches all. Call describe_search_syntax for full documentation. Results are grouped by type with per-type total_count/truncated; at most `limit` queries are returned overall (default 50). For map queries, query_type_id is a point/attachment ID and is_reverse distinguishes the reverse card.",
+                description: "Search queries (individual flashcards) using Memor's query search language — the same language Stack `search` expressions use, so a Stack's search returns exactly that Stack's queries. Components: literal:text, type:name (or type:ID by type ID), qt:type:queryType (that query type's queries on the named type — user-defined, Person built-in, or map Forward/Reverse query names), collection:name / col:name (or col:ID by collection ID), office:name (queries of Person instances holding the named office), id:number, :new, OR, NOT, parentheses, double quotes for spaces; empty string matches all. Call describe_search_syntax for full documentation. Results are grouped by type with per-type total_count/truncated; at most `limit` queries are returned overall (default 50). For map queries, query_type_id is the attachment ID (a PointMap point's or a BoundaryMap boundary's attachment_id on that instance, from get_instance) and is_reverse distinguishes the reverse card.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3349,7 +3622,7 @@ enum MemorMCPTools {
 
             Tool(
                 name: "reset_due_dates",
-                description: "Reset queries to new (interval 0, never answered), erasing their SRS progress. Provide exactly one of: `search` (a query-search expression; resets every matching query, including map queries) or `queries` (an array of items). Each item is either {instance_id, query_type_id} (standard queries; for map instances query_type_id is a point/attachment ID and both directions reset) or {instance_id, person_kind, partnership_id?, office_id?} for a Person's built-in queries (partnership_id required exactly for children_with; office_id required exactly for office). Irreversible.",
+                description: "Reset queries to new (interval 0, never answered), erasing their SRS progress. Provide exactly one of: `search` (a query-search expression; resets every matching query, including map queries) or `queries` (an array of items). Each item is either {instance_id, query_type_id} (standard queries; for map instances query_type_id is the attachment ID (a PointMap point's or a BoundaryMap boundary's attachment_id on that instance, from get_instance) and both directions reset) or {instance_id, person_kind, partnership_id?, office_id?} for a Person's built-in queries (partnership_id required exactly for children_with; office_id required exactly for office). Irreversible.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3373,7 +3646,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "set_queries_enabled",
-                description: "Enable or disable queries. Each item is either {instance_id, query_type_id} (standard queries) or {instance_id, person_kind, partnership_id?, office_id?} for a Person's built-in queries (person_kind: mother/father/parents/adoptive_mother/adoptive_father/partners/children/children_with/full_siblings/office/all_offices; partnership_id required exactly for children_with, office_id required exactly for office — discover ids via get_instance). Disabling deletes the query row — its SRS progress is permanently lost (for map instances, query_type_id is a point/attachment ID and both directions are disabled). Enabling creates the query as new; to enable map queries use update_pointmap_point or update_boundarymap_instance.",
+                description: "Enable or disable queries. Each item is either {instance_id, query_type_id} (standard queries) or {instance_id, person_kind, partnership_id?, office_id?} for a Person's built-in queries (person_kind: mother/father/parents/adoptive_mother/adoptive_father/partners/children/children_with/full_siblings/office/all_offices; partnership_id required exactly for children_with, office_id required exactly for office — discover ids via get_instance). Disabling deletes the query row — its SRS progress is permanently lost (for map instances, query_type_id is the attachment ID (a PointMap point's or a BoundaryMap boundary's attachment_id on that instance, from get_instance) and both directions are disabled). Enabling creates the query as new; to enable map queries use update_pointmap_point or update_boundarymap_instance.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3410,7 +3683,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "set_query_priority",
-                description: "Set the study priority (integer 1–10; 1 is the default, 10 the highest) of queries. Study always shows a query with the highest EFFECTIVE priority among the ones it could show next, where a query's effective priority is the higher of its own priority and its instance's priority (see set_instance_priority). This sets the queries' OWN priority only and never changes any instance's priority. Provide exactly one of: `search` (a query-search expression — the same language as search_queries and Stack searches, so a Stack's search text targets exactly that Stack's queries; matches every query kind, including Person built-ins and map Forward/Reverse queries) or `queries` (an array of items). Each item is {instance_id, query_type_id, is_reverse?} — for PointMap/BoundaryMap instances query_type_id is a point/attachment ID and is_reverse picks one direction (omit it to set both) — or {instance_id, person_kind, partnership_id?, office_id?} for a Person's built-in queries (partnership_id required exactly for children_with; office_id required exactly for office). Disabled queries have no stored priority and are skipped. Returns updated_count.",
+                description: "Set the study priority (integer 1–10; 1 is the default, 10 the highest) of queries. Study always shows a query with the highest EFFECTIVE priority among the ones it could show next, where a query's effective priority is the higher of its own priority and its instance's priority (see set_instance_priority). This sets the queries' OWN priority only and never changes any instance's priority. Provide exactly one of: `search` (a query-search expression — the same language as search_queries and Stack searches, so a Stack's search text targets exactly that Stack's queries; matches every query kind, including Person built-ins and map Forward/Reverse queries) or `queries` (an array of items). Each item is {instance_id, query_type_id, is_reverse?} — for PointMap/BoundaryMap instances query_type_id is the attachment ID (a PointMap point's or a BoundaryMap boundary's attachment_id on that instance, from get_instance) and is_reverse picks one direction (omit it to set both) — or {instance_id, person_kind, partnership_id?, office_id?} for a Person's built-in queries (partnership_id required exactly for children_with; office_id required exactly for office). Disabled queries have no stored priority and are skipped. Returns updated_count.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3450,7 +3723,7 @@ enum MemorMCPTools {
             ),
             Tool(
                 name: "render_query",
-                description: "Render a flashcard exactly as the user will see it. For Object-type queries, returns the final question_html and answer_html with field values substituted, the global template applied, and CSS inlined. For a Person's built-in queries, pass person_kind (plus partnership_id for children_with, or office_id for office) instead of query_type_id — the result is HTML like a standard query, with the answer computed from the current relationships/office holdings (a per-office answer is the fixed predecessors/person/successors layout, one row per stint when the person held the office multiple times; all_offices lists every stint via the office question template). For PointMap/BoundaryMap instances, pass a point/attachment ID as query_type_id and the result describes the map card (highlighted point or boundary) instead of HTML. Omit query_type_id to render the instance's first query.",
+                description: "Render a flashcard exactly as the user will see it. For Object-type queries, returns the final question_html and answer_html with field values substituted, the global template applied, and CSS inlined. For a Person's built-in queries, pass person_kind (plus partnership_id for children_with, or office_id for office) instead of query_type_id — the result is HTML like a standard query, with the answer computed from the current relationships/office holdings (a per-office answer is the fixed predecessors/person/successors layout, one row per stint when the person held the office multiple times; all_offices lists every stint via the office question template). For PointMap/BoundaryMap instances, pass an attachment ID (a PointMap point's or a BoundaryMap boundary's attachment_id on that instance) as query_type_id and the result describes the map card (highlighted point or boundary) instead of HTML. Omit query_type_id to render the instance's first query.",
                 inputSchema: .object([
                     "type": .string("object"),
                     "properties": .object([
@@ -3661,9 +3934,66 @@ private struct BatchCreateResultDTO: Encodable {
     let error: String?
 }
 
-private struct CreatedPointDTO: Encodable {
-    let pointID: Int64
+/// Result of add_pointmap_point: the point's two ids — its own (`point_id`,
+/// the same on every PointMap) and its attachment's on this instance
+/// (`attachment_id`, what a map query's `query_type_id` is).
+private struct PointMapPointRefDTO: Encodable {
     let instanceID: Int64
+    let pointID: Int64
+    let attachmentID: Int64
+    /// false when an existing library point was attached.
+    let createdPoint: Bool
+}
+
+/// One PointMap instance a point is on.
+private struct PointMapUsageDTO: Encodable {
+    let instanceID: Int64
+    let attachmentID: Int64
+    let title: String
+}
+
+/// A point of the library, with where it is used.
+private struct PointDTO: Encodable {
+    let pointID: Int64
+    let name: String
+    let hint: String
+    let latitude: Double
+    let longitude: Double
+    let description: String
+    let source: String
+    let pointmaps: [PointMapUsageDTO]
+
+    init(_ point: LibraryPoint, pointMaps: [PointMapUsage]) {
+        pointID = point.id
+        name = point.properties.name
+        hint = point.properties.hint
+        latitude = point.properties.latitude
+        longitude = point.properties.longitude
+        description = point.properties.description
+        source = point.properties.source
+        pointmaps = pointMaps.map {
+            PointMapUsageDTO(instanceID: $0.instanceID, attachmentID: $0.attachmentID, title: $0.title)
+        }
+    }
+}
+
+private struct PointListDTO: Encodable {
+    /// How many points matched, before `limit`.
+    let totalCount: Int
+    let truncated: Bool
+    let points: [PointDTO]
+}
+
+/// Result of delete_point: what the cascade removed.
+private struct DeletedPointDTO: Encodable {
+    let ok = true
+    let removedFromPointmapInstances: Int
+    let removedPointmapQueries: Int
+
+    init(usage: AppDatabase.PointUsage) {
+        removedFromPointmapInstances = usage.pointMapInstanceCount
+        removedPointmapQueries = usage.queryCount
+    }
 }
 
 private struct CreatedPointMapInstanceDTO: Encodable {
@@ -3728,10 +4058,16 @@ private struct DeletedBoundariesDTO: Encodable {
 }
 
 private struct RenderedPointDTO: Encodable {
-    let id: Int64
+    /// The point's id on the rendered PointMap instance (the query's `query_type_id`).
+    let attachmentID: Int64
+    /// The point's own, library id.
+    let pointID: Int64
     let name: String
     let latitude: Double
     let longitude: Double
+    // Stored with the point; Study shows neither.
+    let description: String
+    let source: String
 }
 
 private struct RenderedBoundaryDTO: Encodable {
@@ -3977,11 +4313,19 @@ private struct PersonConflictDTO: Encodable {
 }
 
 private struct PointMapPointDTO: Encodable {
-    let id: Int64
+    /// The point's id ON THIS INSTANCE: what its queries hang off, and what a
+    /// map query's `query_type_id` is.
+    let attachmentID: Int64
+    /// The point's own, library id — the same on every PointMap showing it.
+    let pointID: Int64
+    // The point's shared fields.
     let name: String
     let hint: String
     let latitude: Double
     let longitude: Double
+    let description: String
+    let source: String
+    // This instance's queries for it.
     let forwardEnabled: Bool
     let reverseEnabled: Bool
     let forwardInterval: Int64
@@ -3990,12 +4334,17 @@ private struct PointMapPointDTO: Encodable {
     let forwardPriority: Int?
     let reversePriority: Int?
 
-    init(_ point: PointMapPoint) {
-        id = point.id
-        name = point.name
-        hint = point.hint
-        latitude = point.latitude
-        longitude = point.longitude
+    /// `properties`: the full library point, when it was fetched (the
+    /// instance fetch carries only what a map draws).
+    init(_ point: PointMapPoint, properties: PointProperties?) {
+        attachmentID = point.id
+        pointID = point.pointID
+        name = properties?.name ?? point.name
+        hint = properties?.hint ?? point.hint
+        latitude = properties?.latitude ?? point.latitude
+        longitude = properties?.longitude ?? point.longitude
+        description = properties?.description ?? ""
+        source = properties?.source ?? ""
         forwardEnabled = point.forwardEnabled
         reverseEnabled = point.reverseEnabled
         forwardInterval = point.forwardInterval
@@ -4021,7 +4370,7 @@ private struct PointMapInstanceDTO: Encodable {
     // The instance's own study priority (set by get_instance).
     var priority: Int?
 
-    init(_ instance: PointMapInstanceWithPoints) {
+    init(_ instance: PointMapInstanceWithPoints, pointsByID: [Int64: LibraryPoint]) {
         instanceID = instance.instance.instanceID
         title = instance.instance.title
         description = instance.instance.description
@@ -4031,7 +4380,7 @@ private struct PointMapInstanceDTO: Encodable {
         showAllPointsInQuestion = instance.instance.showAllPointsInQuestion
         pointSize = instance.instance.pointSize.rawValue
         boundaryIds = instance.boundaryIDs
-        points = instance.points.map { PointMapPointDTO($0) }
+        points = instance.points.map { PointMapPointDTO($0, properties: pointsByID[$0.pointID]?.properties) }
     }
 }
 
