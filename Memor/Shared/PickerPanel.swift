@@ -82,6 +82,14 @@ struct PickerPanelCreateRow {
     /// picker then stays open with that in red under the list — or nil once
     /// it is done.
     let create: (String) -> String?
+    /// The row sits ABOVE the list instead of below it and is offered for any
+    /// typed text, even beside a row of exactly that title — for things that
+    /// may share a name (two points called "Augusta"), where the listed rows
+    /// are there to be reused and creating must stay a deliberate choice: it
+    /// is the highlighted row only when nothing matches at all, and is
+    /// otherwise reached with the Up arrow or a click. See
+    /// `PickerPanelState.defaultHighlightID`.
+    var isPinnedToTop = false
 }
 
 @MainActor
@@ -92,15 +100,21 @@ final class PickerPanelController: ObservableObject {
     /// Whether the picker panel is currently on screen.
     var isPresented: Bool { panel != nil }
 
-    /// `createRow`, when given, is offered below the list (see
+    /// `createRow`, when given, is offered below the list — or above it, see
+    /// `PickerPanelCreateRow.isPinnedToTop` — (see
     /// `PickerPanelState.offerCreateRow`); a successful create closes the
-    /// panel, as choosing a row does.
+    /// panel, as choosing a row does. `itemsProvider`, when given, replaces
+    /// the built-in title filter: it is asked for the rows on every change of
+    /// the (trimmed) search text, so the caller decides what matches and in
+    /// what order. `width` is the panel's content width.
     func present(
         from window: NSWindow?,
         title: String,
         placeholder: String,
         emptyText: String,
-        items: [PickerPanelItem],
+        items: [PickerPanelItem] = [],
+        itemsProvider: ((String) -> [PickerPanelItem])? = nil,
+        width: CGFloat = 300,
         createRow: PickerPanelCreateRow? = nil,
         onSelect: @escaping (PickerPanelItem) -> Void
     ) {
@@ -112,6 +126,7 @@ final class PickerPanelController: ObservableObject {
             placeholder: placeholder,
             emptyText: emptyText,
             items: items,
+            itemsProvider: itemsProvider,
             onSelect: { [weak self] item in
                 onSelect(item)
                 self?.close()
@@ -121,18 +136,22 @@ final class PickerPanelController: ObservableObject {
             }
         )
         if let createRow {
-            popupState.offerCreateRow(PickerPanelCreateRow(title: createRow.title) { [weak self] name in
-                let failure = createRow.create(name)
-                if failure == nil {
-                    self?.close()
-                }
-                return failure
-            })
+            popupState.offerCreateRow(PickerPanelCreateRow(
+                title: createRow.title,
+                create: { [weak self] name in
+                    let failure = createRow.create(name)
+                    if failure == nil {
+                        self?.close()
+                    }
+                    return failure
+                },
+                isPinnedToTop: createRow.isPinnedToTop
+            ))
         }
         self.popupState = popupState
 
-        let panel = HyperlinkSearchPanel.makePopup(size: NSSize(width: 300, height: 320), delegate: popupState)
-        let hostingView = NSHostingView(rootView: PickerPanelView(state: popupState))
+        let panel = HyperlinkSearchPanel.makePopup(size: NSSize(width: width, height: 320), delegate: popupState)
+        let hostingView = NSHostingView(rootView: PickerPanelView(state: popupState, width: width))
         panel.contentView = hostingView
         panel.setContentSize(hostingView.fittingSize)
         panel.showCentered(over: window)
@@ -218,13 +237,41 @@ final class PickerPanelState: NSObject, ObservableObject, NSWindowDelegate {
         accessoryRowProvider?(trimmedSearchText)
     }
 
-    /// Rows the arrow keys traverse — unselectable rows are skipped.
+    /// Whether the accessory row is drawn above the list (a create row with
+    /// `isPinnedToTop`) rather than below it.
+    private(set) var isAccessoryRowPinnedToTop = false
+    /// The highlight was last moved by the arrow keys, as opposed to placed
+    /// by the picker. Only a pinned-to-top picker looks at it (see
+    /// searchTextDidChange).
+    private var isHighlightChosenByUser = false
+
+    /// Rows the arrow keys traverse, in visual order — unselectable rows are
+    /// skipped.
     var navigableIDs: [Int64] {
         var ids = filteredItems.filter(\.isSelectable).map(\.id)
         if accessoryRow != nil {
-            ids.append(Self.accessoryRowID)
+            if isAccessoryRowPinnedToTop {
+                ids.insert(Self.accessoryRowID, at: 0)
+            } else {
+                ids.append(Self.accessoryRowID)
+            }
         }
         return ids
+    }
+
+    /// The row the picker itself highlights: the first row that can be
+    /// chosen, with the accessory row (below the list) as the fallback. A
+    /// PINNED-TO-TOP create row is different: it is first in arrow order but
+    /// must not be what Return lands on while anything matches, so it is the
+    /// default only when the list is empty — and when rows match but none can
+    /// be chosen (all already added), nothing is highlighted and Return does
+    /// nothing.
+    private var defaultHighlightID: Int64? {
+        guard isAccessoryRowPinnedToTop else { return navigableIDs.first }
+        if let firstChoosable = filteredItems.first(where: \.isSelectable) {
+            return firstChoosable.id
+        }
+        return filteredItems.isEmpty && accessoryRow != nil ? Self.accessoryRowID : nil
     }
 
     /// Installs the standard "create what was typed" accessory row: offered
@@ -232,12 +279,16 @@ final class PickerPanelState: NSObject, ObservableObject, NSWindowDelegate {
     /// that title (case-insensitively — the existing one is there to pick).
     /// Arrow-key navigable like every accessory row, and the highlighted row
     /// when nothing else matches, so typing a new name and pressing Return
-    /// creates it.
+    /// creates it. With `isPinnedToTop` the row sits above the list, is
+    /// offered beside an exact match too, and is highlighted by default only
+    /// when nothing matches at all.
     func offerCreateRow(_ createRow: PickerPanelCreateRow) {
+        isAccessoryRowPinnedToTop = createRow.isPinnedToTop
         accessoryRowProvider = { [weak self] trimmed in
             guard !trimmed.isEmpty,
                   let self,
-                  !self.filteredItems.contains(where: { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame })
+                  createRow.isPinnedToTop
+                    || !self.filteredItems.contains(where: { $0.title.caseInsensitiveCompare(trimmed) == .orderedSame })
             else { return nil }
             return PickerPanelAccessoryRow(title: createRow.title(trimmed)) { [weak self] in
                 // errorMessage only — the picker must stay open on a failed
@@ -274,7 +325,16 @@ final class PickerPanelState: NSObject, ObservableObject, NSWindowDelegate {
             providedItems = itemsProvider(trimmedSearchText)
         }
         let ids = navigableIDs
-        if let highlightedID, ids.contains(highlightedID) {
+        if isAccessoryRowPinnedToTop {
+            // The rows are re-ranked for every text (best match first), so a
+            // highlight the picker placed follows the ranking; one the user
+            // moved to stays while its row survives.
+            if isHighlightChosenByUser, let highlightedID, ids.contains(highlightedID) {
+                return
+            }
+            isHighlightChosenByUser = false
+            highlightedID = defaultHighlightID
+        } else if let highlightedID, ids.contains(highlightedID) {
             // Keep the user's position when the row survives the new search.
         } else {
             highlightedID = ids.first
@@ -284,6 +344,7 @@ final class PickerPanelState: NSObject, ObservableObject, NSWindowDelegate {
     func moveHighlightDown() {
         let ids = navigableIDs
         guard !ids.isEmpty else { return }
+        isHighlightChosenByUser = true
         if let highlightedID, let currentIndex = ids.firstIndex(of: highlightedID) {
             // Wrap to the top when moving down past the last row, mirroring
             // moveHighlightUp's wrap from the top to the bottom.
@@ -297,6 +358,7 @@ final class PickerPanelState: NSObject, ObservableObject, NSWindowDelegate {
     func moveHighlightUp() {
         let ids = navigableIDs
         guard !ids.isEmpty else { return }
+        isHighlightChosenByUser = true
         if let highlightedID,
            let currentIndex = ids.firstIndex(of: highlightedID),
            currentIndex > 0 {
@@ -365,6 +427,12 @@ struct PickerListView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
+                        if state.isAccessoryRowPinnedToTop, let accessory = state.accessoryRow {
+                            accessoryRowView(accessory)
+                            Divider()
+                                .padding(.vertical, 4)
+                        }
+
                         if state.filteredItems.isEmpty {
                             Text(state.emptyText)
                                 .font(.caption)
@@ -376,7 +444,7 @@ struct PickerListView: View {
                             }
                         }
 
-                        if let accessory = state.accessoryRow {
+                        if !state.isAccessoryRowPinnedToTop, let accessory = state.accessoryRow {
                             Divider()
                                 .padding(.vertical, 4)
                             accessoryRowView(accessory)
@@ -416,8 +484,12 @@ struct PickerListView: View {
             HStack(spacing: 6) {
                 Text(item.title)
                     .lineLimit(1)
+                    // A long detail gives way before the title does.
+                    .layoutPriority(1)
                 if let detail = item.detail {
                     Text(detail)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                         .foregroundStyle(isHighlighted ? Color.white : Color.secondary)
                 }
             }
@@ -453,6 +525,7 @@ struct PickerListView: View {
 
 private struct PickerPanelView: View {
     @ObservedObject var state: PickerPanelState
+    var width: CGFloat = 300
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -463,7 +536,7 @@ private struct PickerPanelView: View {
             PickerListView(state: state)
         }
         .padding(12)
-        .frame(width: 300)
+        .frame(width: width)
         .onChange(of: state.errorMessage) { _, _ in
             state.panelContentDidResize()
         }

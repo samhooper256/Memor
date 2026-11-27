@@ -119,6 +119,12 @@ struct InstanceEditorWindowView: View {
     /// an older timer that fires finds its nonce stale and stands down.
     @State private var autoEditPointSettleNonce = UUID()
     @StateObject private var movePointsPickerController = PickerPanelController()
+    /// The unified Add Point list (presentAddPointPicker).
+    @StateObject private var addPointPickerController = PickerPanelController()
+    /// The name typed into the Add Point list when "Create point" was chosen:
+    /// the new point's form opens with it once the list has closed and this
+    /// window is key again — see presentPendingAutoEditPointIfReady.
+    @State private var pendingNewPointName: String?
     @State private var isBoundaryPickerPresented = false
     // Keyboard cursor over the Query Types checklist (nil = inactive). Driven
     // by the Highlight Query Types shortcut + arrows/Return, like the
@@ -214,6 +220,10 @@ struct InstanceEditorWindowView: View {
         }
         if movePointsPickerController.isPresented {
             movePointsPickerController.close()
+            return
+        }
+        if addPointPickerController.isPresented {
+            addPointPickerController.close()
             return
         }
         requestClose()
@@ -454,8 +464,10 @@ struct InstanceEditorWindowView: View {
             // Floating panels outlive the editor subtree (tab switch or window
             // close) unless closed explicitly.
             pendingAutoEditPointID = nil
+            pendingNewPointName = nil
             pointMapPointController.close()
             movePointsPickerController.close()
+            addPointPickerController.close()
             hyperlinkSearchController.close()
             typePickerController.close()
             tableSizePickerController.close()
@@ -586,7 +598,7 @@ struct InstanceEditorWindowView: View {
         .background {
             PointMapShortcutKeyHandler(
                 shortcutSettings: shortcutSettings,
-                onAddQuery: { presentAddPointPopup() }
+                onAddQuery: { presentAddPointPicker() }
             )
         }
     }
@@ -715,7 +727,7 @@ struct InstanceEditorWindowView: View {
     private var pointMapListPane: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                presentAddPointPopup()
+                presentAddPointPicker()
             } label: {
                 ShortcutLabel(title: "Add Point", action: .editorPointMapAddQuery)
                     .frame(maxWidth: .infinity)
@@ -1057,13 +1069,10 @@ struct InstanceEditorWindowView: View {
             }
         }
         guard let coord = proxy.convert(localPoint, from: .local) else { return [] }
+        // No "Add point here": adding always goes through the Add Point list,
+        // where an existing point is found before a new one is made. The
+        // coordinates can be copied and pasted into a new point's form.
         return [
-            MapMenuAction(title: "Add point here") {
-                presentAddPointPopup(
-                    initialLatitude: String(coord.latitude),
-                    initialLongitude: String(coord.longitude)
-                )
-            },
             MapMenuAction(title: "Copy coordinates") {
                 let text = "\(coord.latitude),\(coord.longitude)"
                 NSPasteboard.general.clearContents()
@@ -1090,16 +1099,72 @@ struct InstanceEditorWindowView: View {
         return false
     }
 
-    /// The form for a point that doesn't exist yet. Submitting it creates the
-    /// point in the library AT ONCE — it exists from then on whatever becomes
-    /// of this PointMap's draft — and lists it here; its being in this
-    /// PointMap, like its query settings, is written by the PointMap's save.
-    private func presentAddPointPopup(
-        initialName: String = "",
-        initialLatitude: String = "",
-        initialLongitude: String = ""
-    ) {
-        let window = NSApp.keyWindow
+    /// The one way to add a point to the PointMap (the Add Point button and
+    /// its shortcut): a list of EVERY point in the library to type into. The
+    /// text filters it, best match first; choosing a row adds that existing
+    /// point here. "Create point “text”" is pinned above the list and is the
+    /// only way to make a new point — Return lands on it only when nothing
+    /// matches, so a point that already exists is found before a second one
+    /// is made. A point already in this PointMap is listed grayed out. The
+    /// list closes after each choice.
+    private func presentAddPointPicker() {
+        guard let window = hostWindow ?? NSApp.keyWindow else { return }
+        let rows = (try? appDatabase.fetchPointLibraryRows()) ?? []
+        let listedIDs = Set(draft.pointMapEntries.map(\.pointID))
+        let entries = rows.map { row in
+            PointPickerEntry(
+                row: row,
+                displayName: fieldDisplayPlainText(row.point.properties.name),
+                isListed: listedIDs.contains(row.id)
+            )
+        }
+        let propertiesByPointID = Dictionary(
+            rows.map { ($0.id, $0.point.properties) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        addPointPickerController.present(
+            from: window,
+            title: "Add Point",
+            placeholder: "Point name\u{2026}",
+            emptyText: rows.isEmpty ? "No points yet. Type a name to create one." : "No matching points.",
+            itemsProvider: { text in
+                PointPickerRanking.ranked(entries, for: text).map { entry in
+                    PickerPanelItem(
+                        id: entry.pointID,
+                        title: entry.displayName.isEmpty ? "(unnamed)" : entry.displayName,
+                        detail: entry.detail,
+                        isSelectable: !entry.isListed
+                    )
+                }
+            },
+            width: 480,
+            createRow: PickerPanelCreateRow(
+                title: { "Create point \u{201C}\($0)\u{201D}" },
+                create: { name in
+                    // The list closes itself as this returns; the new point's
+                    // form — a panel that closes on losing key status — must
+                    // wait until this window is key again.
+                    pendingNewPointName = name
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        presentPendingAutoEditPointIfReady()
+                    }
+                    return nil
+                },
+                isPinnedToTop: true
+            )
+        ) { item in
+            guard let properties = propertiesByPointID[item.id] else { return }
+            addPointMapEntry(pointID: item.id, point: properties)
+        }
+    }
+
+    /// The form for a point that doesn't exist yet — reached only through the
+    /// Add Point list's "Create point" row, with the name typed there.
+    /// Submitting it creates the point in the library AT ONCE — it exists
+    /// from then on whatever becomes of this PointMap's draft — and lists it
+    /// here; its being in this PointMap, like its query settings, is written
+    /// by the PointMap's save.
+    private func presentAddPointPopup(initialName: String = "", from window: NSWindow? = NSApp.keyWindow) {
         pointMapEditingPointID = nil
         pointMapPointController.present(
             from: window,
@@ -1107,8 +1172,6 @@ struct InstanceEditorWindowView: View {
                 title: "Add Point",
                 submitTitle: "Submit",
                 name: initialName,
-                latitude: initialLatitude,
-                longitude: initialLongitude,
                 querySettings: PointQuerySettings()
             )
         ) { result in
@@ -1139,6 +1202,10 @@ struct InstanceEditorWindowView: View {
         } else {
             draft.pointMapEntries.append(PointMapEntryDraft(pointID: pointID, point: point, settings: settings))
         }
+        // Show what was just added: its row selected (so the map highlights
+        // it too) and scrolled into view.
+        pointMapListSelection = [pointID]
+        pointMapListScrollRequest = PointMapListScrollRequest(rowID: pointID)
     }
 
     /// Brings the PointMap draft back in step with the database after a
@@ -1213,14 +1280,26 @@ struct InstanceEditorWindowView: View {
     /// A short settle delay keeps the popup clear of the window's own
     /// ordering; another key change meanwhile restarts it (the nonce), and a
     /// check that fails leaves the request parked for the next key change.
+    ///
+    /// The same wait serves the Add Point list's "Create point": the list is
+    /// a key panel that closes as the row is chosen, and the new point's form
+    /// (`pendingNewPointName`) opens only once this window has taken key
+    /// status back.
     private func presentPendingAutoEditPointIfReady() {
-        guard pendingAutoEditPointID != nil, let window = hostWindow, window.isKeyWindow else { return }
+        guard pendingAutoEditPointID != nil || pendingNewPointName != nil,
+              let window = hostWindow, window.isKeyWindow else { return }
         let nonce = UUID()
         autoEditPointSettleNonce = nonce
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             guard autoEditPointSettleNonce == nonce,
-                  let pointID = pendingAutoEditPointID,
                   let window = hostWindow, window.isKeyWindow else { return }
+            if let name = pendingNewPointName {
+                pendingNewPointName = nil
+                pendingAutoEditPointID = nil
+                presentAddPointPopup(initialName: name, from: window)
+                return
+            }
+            guard let pointID = pendingAutoEditPointID else { return }
             pendingAutoEditPointID = nil
             // Scroll to the point's row again now that the window is on
             // screen and settled: the request made at load time can reach
@@ -3036,8 +3115,9 @@ struct InstanceEditorWindowView: View {
         // endEditing() — belt-and-braces now that card fields use id-keyed
         // bindings).
         focusController.endEditing()
-        // A new load supersedes any parked Edit Point request.
+        // A new load supersedes any parked point form request.
         pendingAutoEditPointID = nil
+        pendingNewPointName = nil
         // No baseline while the draft is being repointed (loadInitialData
         // takes the new one once the load and the type flags are done).
         editBaseline = nil
