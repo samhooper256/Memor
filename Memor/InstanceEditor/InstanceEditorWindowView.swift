@@ -1195,6 +1195,7 @@ struct InstanceEditorWindowView: View {
                 draft.pointMapExistingPoints[idx] = PointMapPoint(
                     id: existing.id,
                     instanceID: existing.instanceID,
+                    pointID: existing.pointID,
                     name: name,
                     latitude: lat,
                     longitude: lng,

@@ -2941,7 +2941,8 @@ struct AppDatabase {
         let pointRows = try GRDB.Row.fetchAll(
             db,
             sql: """
-                SELECT pp.id AS id, pp.name AS name, pp.hint AS hint, pp.latitude AS latitude, pp.longitude AS longitude
+                SELECT pp.id AS id, pp.point_id AS point_id, pp.name AS name, pp.hint AS hint,
+                       pp.latitude AS latitude, pp.longitude AS longitude
                 FROM \(Self.pointMapElementFrom) AS pp
                 WHERE pp.instance_id = ?
                 ORDER BY pp.id
@@ -2952,6 +2953,7 @@ struct AppDatabase {
             PointMapPoint(
                 id: pr["id"] as Int64? ?? 0,
                 instanceID: instanceID,
+                pointID: pr["point_id"] as Int64? ?? 0,
                 name: pr["name"] as String? ?? "",
                 latitude: pr["latitude"] as Double? ?? 0,
                 longitude: pr["longitude"] as Double? ?? 0,
@@ -4072,7 +4074,8 @@ struct AppDatabase {
             let pointRows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT p.id AS id, p.name AS name, p.hint AS hint, p.latitude AS latitude, p.longitude AS longitude,
+                    SELECT p.id AS id, p.point_id AS point_id, p.name AS name, p.hint AS hint,
+                           p.latitude AS latitude, p.longitude AS longitude,
                            (qf.id IS NOT NULL) AS forward_enabled, (qr.id IS NOT NULL) AS reverse_enabled,
                            COALESCE(qf.interval, 0) AS interval, COALESCE(qr.interval, 0) AS reverse_interval,
                            COALESCE(qf.priority, \(QUERY_PRIORITY_DEFAULT)) AS forward_priority,
@@ -4089,6 +4092,7 @@ struct AppDatabase {
                 PointMapPoint(
                     id: row["id"] as Int64? ?? 0,
                     instanceID: instanceID,
+                    pointID: row["point_id"] as Int64? ?? 0,
                     name: row["name"] as String? ?? "",
                     latitude: row["latitude"] as Double? ?? 0,
                     longitude: row["longitude"] as Double? ?? 0,
@@ -5750,7 +5754,8 @@ struct AppDatabase {
             let allPointRows = try Row.fetchAll(
                 db,
                 sql: """
-                    SELECT pp.id AS id, pp.instance_id AS instance_id, pp.name AS name, pp.hint AS hint,
+                    SELECT pp.id AS id, pp.instance_id AS instance_id, pp.point_id AS point_id,
+                           pp.name AS name, pp.hint AS hint,
                            pp.latitude AS latitude, pp.longitude AS longitude
                     FROM \(Self.pointMapElementFrom) AS pp
                     ORDER BY pp.instance_id, pp.id
@@ -5761,6 +5766,7 @@ struct AppDatabase {
                 let point = PointMapPoint(
                     id: row["id"] as Int64? ?? 0,
                     instanceID: instanceID,
+                    pointID: row["point_id"] as Int64? ?? 0,
                     name: row["name"] as String? ?? "",
                     latitude: row["latitude"] as Double? ?? 0,
                     longitude: row["longitude"] as Double? ?? 0,

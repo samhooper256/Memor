@@ -93,12 +93,50 @@ struct PointMapInstance: Hashable {
     var pointSize: PointMapPointSize = .medium
 }
 
+/// A point's shared, editable properties — the same on every PointMap
+/// instance that shows the point. `name`, `description` and `source` are HTML
+/// like a field value; `hint` is plain text.
+struct PointProperties: Hashable {
+    var name: String
+    var hint: String = ""
+    var latitude: Double
+    var longitude: Double
+    /// Not shown in Study or the Query Preview (yet).
+    var description: String = ""
+    var source: String = ""
+}
+
+/// A point of the library (`point` table): an app-wide entity that exists
+/// apart from the PointMap instances showing it. `id` is the point's OWN id —
+/// never a `PointMapPoint.id`, which is an attachment's.
+struct LibraryPoint: Identifiable, Hashable {
+    let id: Int64
+    var properties: PointProperties
+}
+
+/// One PointMap instance a point is in.
+struct PointMapUsage: Hashable {
+    let instanceID: Int64
+    let attachmentID: Int64
+    let title: String
+}
+
+/// A library point with the PointMap instances it is in — a row of the
+/// Manage Points list and of the Add Point picker.
+struct PointLibraryRow: Identifiable, Hashable {
+    let point: LibraryPoint
+    let pointMaps: [PointMapUsage]
+
+    var id: Int64 { point.id }
+}
+
 /// A point as one PointMap instance shows it. `id` is the ATTACHMENT id
 /// (`pointmap_attachment.id`) — "this point in this PointMap", the id links,
-/// study and query targets use — not the library point's own id.
+/// study and query targets use — and `pointID` the library point's own id.
 struct PointMapPoint: Identifiable, Hashable {
     let id: Int64
     let instanceID: Int64
+    let pointID: Int64
     let name: String
     let latitude: Double
     let longitude: Double

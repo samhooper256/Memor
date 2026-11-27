@@ -1495,6 +1495,7 @@ enum MemorMCPTools {
         points[index] = PointMapPoint(
             id: old.id,
             instanceID: old.instanceID,
+            pointID: old.pointID,
             name: name ?? old.name,
             latitude: newLatitude,
             longitude: newLongitude,
